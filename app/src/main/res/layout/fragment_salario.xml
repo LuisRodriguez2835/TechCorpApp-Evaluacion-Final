@@ -1,0 +1,9 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="20dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView style="@style/StyleTitulo" android:text="Control de Salarios"/>
+        <EditText android:id="@+id/etTrabajador" style="@style/StyleParrafo" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Trabajador" android:layout_marginTop="16dp"/>
+        <EditText android:id="@+id/etSueldoBase" style="@style/StyleParrafo" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Sueldo Base" android:inputType="numberDecimal" android:layout_marginTop="12dp"/>
+        <Button android:id="@+id/btnCalcularSalario" style="@style/StyleParrafo" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Calcular Salario" android:backgroundTint="@color/accent" android:textColor="@color/white" android:layout_marginTop="20dp"/>
+        <TextView android:id="@+id/tvResultadoSalario" style="@style/StyleParrafo" android:layout_marginTop="16dp"/>
+    </LinearLayout>
+</ScrollView>

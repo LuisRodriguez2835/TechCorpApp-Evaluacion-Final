@@ -1,0 +1,2995 @@
+package com.example.techcorpapp
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.util.Base64
+import android.view.View
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentContainerView
+import com.example.techcorpapp.data.PerfilUsuarioData
+import com.example.techcorpapp.data.RegistroContactoItem
+import com.example.techcorpapp.data.RegistroSalarioItem
+import com.example.techcorpapp.ui.theme.ParrafoStyle
+import com.example.techcorpapp.ui.theme.TechCorpAppTheme
+import com.example.techcorpapp.ui.theme.TituloStyle
+import com.example.techcorpapp.ui.viewmodel.TechCorpViewModel
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.rememberCameraPositionState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+
+private val TechVoidBg = Color(0xFF070A13)
+private val TechDark = Color(0xFF0B1120)
+private val TechCardDark = Color(0xFF0D0B1A)
+private val TechSurfaceDark = Color(0xFF15122B)
+private val TechPurplePrimary = Color(0xFF7C3AED)
+private val TechPurpleGlow = Color(0xFF9333EA)
+private val TechCyanAccent = Color(0xFF0EA5E9)
+private val TechTextLight = Color(0xFFF8FAFC)
+private val TechTextMuted = Color(0xFF94A3B8)
+private val TechErrorRed = Color(0xFFF87171)
+private val TechSuccessGreen = Color(0xFF34D399)
+private val TechAmberWarn = Color(0xFFFBBF24)
+
+private const val FOTO_PERFIL_PX = 256
+private const val WHATSAPP_NUMERO_E164 = "51987654321"
+private const val WHATSAPP_NUMERO_FORMATO = "+51 987 654 321"
+
+private fun uriABase64Redimensionado(context: android.content.Context, uri: Uri): String? {
+    return try {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val original = BitmapFactory.decodeStream(stream) ?: return null
+            val redimensionado = Bitmap.createScaledBitmap(original, FOTO_PERFIL_PX, FOTO_PERFIL_PX, true)
+            val baos = ByteArrayOutputStream()
+            redimensionado.compress(Bitmap.CompressFormat.JPEG, 75, baos)
+            Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT)
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun base64AImageBitmap(base64: String): ImageBitmap? {
+    if (base64.isBlank()) return null
+    return try {
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+class MainActivity : AppCompatActivity() {
+
+    private val vm: TechCorpViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val rootComposeView = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                TechCorpAppTheme {
+                    val state by vm.uiState.collectAsState()
+
+                    var cargandoVista by remember { mutableStateOf(false) }
+                    var esPrimeraCarga by remember { mutableStateOf(true) }
+                    var mostrarModalInfo by remember { mutableStateOf(false) }
+                    var containerMontado by remember { mutableStateOf(false) }
+
+                    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+                    val scope = rememberCoroutineScope()
+
+                    LaunchedEffect(state.mensajeBienvenida) {
+                        if (state.mensajeBienvenida.isNotEmpty()) {
+                            delay(1400L)
+                            vm.limpiarMensajeBienvenida()
+                        }
+                    }
+
+                    LaunchedEffect(state.seccionActual) {
+                        if (esPrimeraCarga) {
+                            esPrimeraCarga = false
+                            cargandoVista = false
+                        } else {
+                            cargandoVista = true
+                            delay(420L)
+                            cargandoVista = false
+                        }
+                    }
+
+                    val estaLogueado = state.usuarioActual != null
+                    val opcionesMenu = if (estaLogueado) {
+                        listOf("Inicio", "Nosotros", "Contactos", "Salarios", "Editar Perfil")
+                    } else {
+                        listOf("Inicio", "Nosotros", "Contactos", "Login", "Salarios")
+                    }
+
+                    val iconosMenu = mapOf(
+                        "Inicio" to android.R.drawable.ic_menu_compass,
+                        "Nosotros" to android.R.drawable.ic_menu_info_details,
+                        "Contactos" to android.R.drawable.ic_menu_send,
+                        "Login" to android.R.drawable.ic_lock_idle_lock,
+                        "Salarios" to android.R.drawable.ic_menu_agenda,
+                        "Editar Perfil" to android.R.drawable.ic_menu_edit
+                    )
+
+                    val fotoPerfilBitmap = remember(state.perfilUsuario?.fotoBase64) {
+                        base64AImageBitmap(state.perfilUsuario?.fotoBase64.orEmpty())
+                    }
+
+                    LaunchedEffect(state.seccionActual, containerMontado, estaLogueado) {
+                        if (containerMontado && !isFinishing && !isDestroyed && findViewById<View>(R.id.fragment_container_view) != null) {
+                            val seccionResuelta = if (state.seccionActual == "Login" && estaLogueado) {
+                                vm.navegarA("Inicio")
+                                "Inicio"
+                            } else {
+                                state.seccionActual
+                            }
+
+                            val fragmentDestino: Fragment = when (seccionResuelta) {
+                                "Inicio" -> InicioFragment()
+                                "Nosotros" -> NosotrosFragment()
+                                "Contactos" -> ContactosFragment()
+                                "Login" -> LoginFragment()
+                                "Salarios" -> SalarioFragment()
+                                "Editar Perfil" -> EditarPerfilFragment()
+                                else -> InicioFragment()
+                            }
+
+                            try {
+                                supportFragmentManager.beginTransaction()
+                                    .setReorderingAllowed(true)
+                                    .replace(R.id.fragment_container_view, fragmentDestino)
+                                    .commitAllowingStateLoss()
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+
+                    if (mostrarModalInfo) {
+                        AlertDialog(
+                            onDismissRequest = { mostrarModalInfo = false },
+                            containerColor = TechSurfaceDark,
+                            titleContentColor = Color.White,
+                            textContentColor = Color(0xFFE2E8F0),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.border(
+                                BorderStroke(1.5.dp, TechPurpleGlow),
+                                RoundedCornerShape(20.dp)
+                            ),
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                                        contentDescription = "TechCorp",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "TECHCORP // SISTEMA",
+                                        style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                                        color = TechPurpleGlow
+                                    )
+                                }
+                            },
+                            text = {
+                                Text(
+                                    text = "Arquitectura MVVM en Kotlin con Fragments, Material Design 3, rutas protegidas, SQLite offline-first, Firebase Auth, Cloud Firestore y Google Maps SDK.",
+                                    style = ParrafoStyle.copy(fontSize = 18.sp, lineHeight = 25.sp),
+                                    color = Color(0xFFE2E8F0)
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { mostrarModalInfo = false },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+                                ) {
+                                    Text("Entendido", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        )
+                    }
+
+                    ModalNavigationDrawer(
+                        drawerState = drawerState,
+                        drawerContent = {
+                            ModalDrawerSheet(
+                                drawerContainerColor = TechDark,
+                                drawerContentColor = Color.White
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(TechDark, Color(0xFF3B0764), TechPurplePrimary)
+                                            )
+                                        )
+                                        .padding(top = 34.dp, start = 20.dp, end = 20.dp, bottom = 22.dp)
+                                ) {
+                                    if (estaLogueado) {
+                                        val nombreMostrar = state.perfilUsuario?.nombre
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: state.usuarioActual?.email.orEmpty().substringBefore("@")
+                                        val usuarioMostrar = state.perfilUsuario?.usuario
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: nombreMostrar
+
+                                        Column(horizontalAlignment = Alignment.Start) {
+                                            if (fotoPerfilBitmap != null) {
+                                                Image(
+                                                    bitmap = fotoPerfilBitmap,
+                                                    contentDescription = "Foto de perfil",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(68.dp)
+                                                        .clip(CircleShape)
+                                                        .border(BorderStroke(2.5.dp, TechCyanAccent), CircleShape)
+                                                )
+                                            } else {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                                                    contentDescription = "Logo TechCorp",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(68.dp)
+                                                        .clip(CircleShape)
+                                                        .border(BorderStroke(2.5.dp, TechCyanAccent), CircleShape)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Text(
+                                                text = nombreMostrar,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                            Text(
+                                                text = "@$usuarioMostrar • ${state.usuarioActual?.email.orEmpty()}",
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFF3E8FF)
+                                            )
+                                        }
+                                    } else {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                                                contentDescription = "Logo TechCorp",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(50.dp)
+                                                    .clip(CircleShape)
+                                                    .border(BorderStroke(2.dp, TechCyanAccent), CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(
+                                                    text = "TECHCORP",
+                                                    fontFamily = FontFamily.SansSerif,
+                                                    fontSize = 23.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    letterSpacing = 1.4.sp,
+                                                    color = Color.White
+                                                )
+                                                Text(
+                                                    text = "INVITADO // SIN SESIÓN",
+                                                    fontFamily = FontFamily.SansSerif,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = 0.6.sp,
+                                                    color = Color(0xFFF3E8FF)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    color = TechPurpleGlow.copy(alpha = 0.4f),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+
+                                opcionesMenu.forEach { opcion ->
+                                    val seleccionada = state.seccionActual == opcion
+                                    val esProtegidaSinSesion = vm.esVistaProtegida(opcion) && !estaLogueado
+                                    val colorContenido = if (seleccionada) Color.White else Color(0xFFE2E8F0)
+
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            val iconoRes = iconosMenu[opcion]
+                                            if (iconoRes != null) {
+                                                Icon(
+                                                    painter = painterResource(id = iconoRes),
+                                                    contentDescription = opcion,
+                                                    tint = if (seleccionada) Color.White else TechPurpleGlow,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = opcion,
+                                                    fontFamily = FontFamily.SansSerif,
+                                                    fontSize = 19.sp,
+                                                    lineHeight = 24.sp,
+                                                    fontWeight = if (seleccionada) FontWeight.Bold else FontWeight.Medium,
+                                                    letterSpacing = 0.5.sp,
+                                                    color = colorContenido
+                                                )
+                                                if (esProtegidaSinSesion) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Lock,
+                                                        contentDescription = "Requiere sesión",
+                                                        tint = TechAmberWarn,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        selected = seleccionada,
+                                        onClick = {
+                                            if (opcion != state.seccionActual || esProtegidaSinSesion) {
+                                                vm.navegarA(opcion)
+                                            }
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        colors = NavigationDrawerItemDefaults.colors(
+                                            selectedContainerColor = TechPurplePrimary,
+                                            unselectedContainerColor = Color.Transparent
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                if (estaLogueado) {
+                                    HorizontalDivider(
+                                        color = TechPurpleGlow.copy(alpha = 0.35f),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+
+                                    NavigationDrawerItem(
+                                        icon = {
+                                            Icon(
+                                                painter = painterResource(id = android.R.drawable.ic_lock_power_off),
+                                                contentDescription = "Cerrar sesión",
+                                                tint = TechErrorRed,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Cerrar sesión",
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontSize = 19.sp,
+                                                lineHeight = 24.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.5.sp,
+                                                color = TechErrorRed
+                                            )
+                                        },
+                                        selected = false,
+                                        onClick = {
+                                            vm.cerrarSesion()
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        colors = NavigationDrawerItemDefaults.colors(
+                                            unselectedContainerColor = Color.Transparent
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Scaffold(
+                            containerColor = TechVoidBg,
+                            topBar = {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(TechDark)
+                                        .padding(vertical = 12.dp, horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                if (drawerState.isClosed) drawerState.open() else drawerState.close()
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "☰",
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 23.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TechPurpleGlow
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = state.seccionActual,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 21.sp,
+                                        lineHeight = 26.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.7.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { mostrarModalInfo = true }) {
+                                        Text(
+                                            text = "INFO",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp,
+                                            color = TechCyanAccent
+                                        )
+                                    }
+                                }
+                            }
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(TechVoidBg, Color(0xFF110D24), TechDark)
+                                        )
+                                    )
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val paso = 48.dp.toPx()
+                                    val colorLinea = Color(0xFF9333EA).copy(alpha = 0.06f)
+                                    var x = 0f
+                                    while (x <= size.width) {
+                                        drawLine(colorLinea, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                                        x += paso
+                                    }
+                                    var y = 0f
+                                    while (y <= size.height) {
+                                        drawLine(colorLinea, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                                        y += paso
+                                    }
+                                }
+
+                                val mostrarOverlay = state.mensajeBienvenida.isNotEmpty() || cargandoVista
+
+                                AndroidView(
+                                    factory = { ctx ->
+                                        FragmentContainerView(ctx).apply {
+                                            id = R.id.fragment_container_view
+                                            containerMontado = true
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .alpha(if (mostrarOverlay) 0f else 1f)
+                                )
+
+                                if (state.mensajeBienvenida.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(TechVoidBg, Color(0xFF110D24), TechDark)
+                                                )
+                                            ),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        if (fotoPerfilBitmap != null) {
+                                            Image(
+                                                bitmap = fotoPerfilBitmap,
+                                                contentDescription = "Foto perfil",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(116.dp)
+                                                    .clip(CircleShape)
+                                                    .border(BorderStroke(2.5.dp, TechCyanAccent), CircleShape)
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                                                contentDescription = "Logo TechCorp",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(116.dp)
+                                                    .clip(CircleShape)
+                                                    .border(BorderStroke(2.5.dp, TechPurpleGlow), CircleShape)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(18.dp))
+                                        Text(
+                                            text = state.mensajeBienvenida,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(18.dp))
+                                        CircularProgressIndicator(
+                                            color = TechCyanAccent,
+                                            trackColor = TechPurplePrimary.copy(alpha = 0.25f),
+                                            strokeWidth = 3.5.dp,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                    }
+                                } else if (cargandoVista) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(TechVoidBg, Color(0xFF110D24), TechDark)
+                                                )
+                                            ),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(112.dp)
+                                                .clip(CircleShape)
+                                                .background(TechCardDark)
+                                                .border(BorderStroke(2.5.dp, TechPurpleGlow), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                                                contentDescription = "Logo TechCorp",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        Text(
+                                            text = "Cargando ${state.seccionActual}...",
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = 0.8.sp,
+                                            color = Color(0xFFD8B4FE)
+                                        )
+                                        Spacer(modifier = Modifier.height(18.dp))
+                                        CircularProgressIndicator(
+                                            color = TechPurpleGlow,
+                                            trackColor = TechPurplePrimary.copy(alpha = 0.25f),
+                                            strokeWidth = 3.5.dp,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        setContentView(rootComposeView)
+    }
+}
+
+@Composable
+private fun ContenedorSeccionEstilizado(
+    titulo: String,
+    subtitulo: String,
+    mostrarLogo: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 20.dp, start = 16.dp, end = 16.dp, bottom = 28.dp)
+    ) {
+        ElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    BorderStroke(
+                        1.8.dp,
+                        Brush.linearGradient(listOf(TechPurpleGlow, TechCyanAccent))
+                    ),
+                    RoundedCornerShape(22.dp)
+                ),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.elevatedCardColors(containerColor = TechCardDark),
+            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 10.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF3B0764), Color(0xFF6D28D9), TechPurpleGlow)
+                            )
+                        )
+                        .padding(horizontal = 22.dp, vertical = 20.dp)
+                ) {
+                    Text(text = titulo, style = TituloStyle, color = Color.White)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = subtitulo,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        color = Color(0xFFE0F2FE)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 22.dp)
+                ) {
+                    if (mostrarLogo) {
+                        Box(
+                            modifier = Modifier
+                                .size(112.dp)
+                                .align(Alignment.CenterHorizontally)
+                                .clip(CircleShape)
+                                .background(Color(0xFF131124))
+                                .border(
+                                    BorderStroke(
+                                        2.5.dp,
+                                        Brush.linearGradient(listOf(TechCyanAccent, TechPurpleGlow))
+                                    ),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                                contentDescription = "Logo TechCorp",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampoMaterialTech(
+    valor: String,
+    onValorChange: (String) -> Unit,
+    etiqueta: String,
+    icono: ImageVector,
+    errorTexto: String? = null,
+    esPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    unaLinea: Boolean = true
+) {
+    var mostrarClave by remember { mutableStateOf(false) }
+
+    OutlinedTextField(
+        value = valor,
+        onValueChange = onValorChange,
+        singleLine = unaLinea,
+        minLines = if (unaLinea) 1 else 3,
+        isError = errorTexto != null,
+        label = { Text(text = etiqueta, fontSize = 15.sp, fontWeight = FontWeight.Medium) },
+        leadingIcon = {
+            Icon(
+                imageVector = icono,
+                contentDescription = etiqueta,
+                tint = if (errorTexto != null) TechErrorRed else TechCyanAccent
+            )
+        },
+        trailingIcon = if (esPassword) {
+            {
+                IconButton(onClick = { mostrarClave = !mostrarClave }) {
+                    Icon(
+                        imageVector = if (mostrarClave) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = "Mostrar contraseña",
+                        tint = TechTextMuted
+                    )
+                }
+            }
+        } else null,
+        supportingText = if (errorTexto != null) {
+            {
+                Text(
+                    text = errorTexto,
+                    color = TechErrorRed,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        } else null,
+        visualTransformation = if (esPassword && !mostrarClave) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        shape = RoundedCornerShape(14.dp),
+        textStyle = ParrafoStyle.copy(fontSize = 19.sp, lineHeight = 25.sp, color = Color.White),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = TechSurfaceDark.copy(alpha = 0.75f),
+            unfocusedContainerColor = TechSurfaceDark.copy(alpha = 0.45f),
+            errorContainerColor = Color(0xFF2A121C),
+            focusedBorderColor = TechCyanAccent,
+            unfocusedBorderColor = TechPurpleGlow.copy(alpha = 0.55f),
+            errorBorderColor = TechErrorRed,
+            focusedLabelColor = TechCyanAccent,
+            unfocusedLabelColor = TechTextMuted,
+            errorLabelColor = TechErrorRed,
+            cursorColor = TechCyanAccent,
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun BannerTransformacionDigitalCanvas(
+    indiceSlide: Int
+) {
+    val acento = when (indiceSlide) {
+        0 -> TechCyanAccent
+        1 -> TechPurpleGlow
+        else -> TechSuccessGreen
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(126.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF1E1B4B), Color(0xFF312E81), Color(0xFF0F172A))
+                )
+            )
+            .border(BorderStroke(1.2.dp, acento.copy(alpha = 0.7f)), RoundedCornerShape(16.dp))
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            drawCircle(
+                color = acento.copy(alpha = 0.16f),
+                radius = h * 0.65f,
+                center = Offset(w * 0.85f, h * 0.25f)
+            )
+            drawCircle(
+                color = TechPurplePrimary.copy(alpha = 0.22f),
+                radius = h * 0.45f,
+                center = Offset(w * 0.72f, h * 0.85f)
+            )
+
+            when (indiceSlide) {
+                0 -> {
+                    val p1 = Offset(w * 0.62f, h * 0.68f)
+                    val p2 = Offset(w * 0.76f, h * 0.34f)
+                    val p3 = Offset(w * 0.90f, h * 0.62f)
+                    drawLine(acento.copy(alpha = 0.65f), p1, p2, strokeWidth = 3f)
+                    drawLine(acento.copy(alpha = 0.65f), p2, p3, strokeWidth = 3f)
+                    drawLine(acento.copy(alpha = 0.4f), p1, p3, strokeWidth = 2f)
+                    listOf(p1, p2, p3).forEach { pt ->
+                        drawCircle(color = Color.White, radius = 8f, center = pt)
+                        drawCircle(color = acento, radius = 5f, center = pt)
+                    }
+                }
+                1 -> {
+                    val barW = 14.dp.toPx()
+                    val gap = 10.dp.toPx()
+                    val baseX = w * 0.65f
+                    val heights = listOf(0.32f, 0.54f, 0.76f, 0.92f)
+                    heights.forEachIndexed { i, factor ->
+                        val bx = baseX + i * (barW + gap)
+                        val bh = h * 0.62f * factor
+                        val by = h * 0.82f - bh
+                        drawRoundRect(
+                            color = if (i == 3) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.85f),
+                            topLeft = Offset(bx, by),
+                            size = Size(barW, bh),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+                    }
+                }
+                else -> {
+                    val centro = Offset(w * 0.78f, h * 0.5f)
+                    listOf(0.16f, 0.28f, 0.40f).forEach { rFrac ->
+                        drawCircle(
+                            color = TechSuccessGreen.copy(alpha = 0.55f),
+                            radius = h * rFrac,
+                            center = centro,
+                            style = Stroke(width = 2.5f)
+                        )
+                    }
+                    drawCircle(color = TechSuccessGreen, radius = 7f, center = centro)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CarruselCasosTransformacion() {
+    data class SlideTransformacion(
+        val badge: String,
+        val titulo: String,
+        val resumen: String,
+        val metrica: String
+    )
+
+    val slides = listOf(
+        SlideTransformacion(
+            badge = "TRANSFORMACIÓN DIGITAL",
+            titulo = "Digitalización de Procesos Operativos",
+            resumen = "Reemplazamos registros manuales y hojas dispersas por flujos digitales conectados, trazables y en tiempo real.",
+            metrica = "-45% tiempo operativo"
+        ),
+        SlideTransformacion(
+            badge = "MODERNIZACIÓN CLOUD",
+            titulo = "Migración y Automatización Empresarial",
+            resumen = "Integramos sistemas heredados con servicios en la nube, APIs seguras y paneles de control para gerencia.",
+            metrica = "99.9% disponibilidad"
+        ),
+        SlideTransformacion(
+            badge = "MOVILIDAD CORPORATIVA",
+            titulo = "Operación en Campo con o sin Conexión",
+            resumen = "Equipos comerciales, técnicos y de supervisión gestionan información desde el móvil con sincronización confiable.",
+            metrica = "Soporte 24/7 en sedes"
+        )
+    )
+
+    val pagerState = rememberPagerState(pageCount = { slides.size })
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalPager(
+            state = pagerState,
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { pagina ->
+            val slide = slides[pagina]
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = TechSurfaceDark,
+                border = BorderStroke(1.3.dp, TechCyanAccent.copy(alpha = 0.65f))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    BannerTransformacionDigitalCanvas(indiceSlide = pagina)
+
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = TechPurplePrimary.copy(alpha = 0.3f),
+                                border = BorderStroke(1.dp, TechPurpleGlow)
+                            ) {
+                                Text(
+                                    text = slide.badge,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    color = Color(0xFFE9D5FF),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = slide.metrica,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TechSuccessGreen
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = slide.titulo,
+                            fontSize = 19.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = slide.resumen,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                            color = TechTextMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(slides.size) { idx ->
+                val activa = pagerState.currentPage == idx
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .height(7.dp)
+                        .width(if (activa) 22.dp else 7.dp)
+                        .clip(CircleShape)
+                        .background(if (activa) TechCyanAccent else TechTextMuted.copy(alpha = 0.4f))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BloqueQuienesSomosWeb() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = TechSurfaceDark.copy(alpha = 0.85f),
+        border = BorderStroke(1.2.dp, TechPurpleGlow.copy(alpha = 0.55f))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "QUIÉNES SOMOS",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.4.sp,
+                color = TechCyanAccent
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Construyamos una operación digital más ágil y conectada",
+                fontSize = 21.sp,
+                lineHeight = 27.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Desde consultoría estratégica hasta arquitecturas móviles y en la nube, diseñamos soluciones tecnológicas que modernizan procesos, elevan la productividad y acompañan el crecimiento de cada empresa.",
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                color = TechTextLight.copy(alpha = 0.92f)
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                listOf(
+                    "+120" to "Sistemas TI",
+                    "99.9%" to "Uptime Cloud",
+                    "24/7" to "Soporte"
+                ).forEach { (cifra, etiqueta) ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TechCardDark.copy(alpha = 0.75f))
+                            .border(BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.35f)), RoundedCornerShape(12.dp))
+                            .padding(vertical = 10.dp, horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = cifra,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TechCyanAccent
+                        )
+                        Text(
+                            text = etiqueta,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TechTextMuted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardServicioBootstrap(
+    indice: Int,
+    categoria: String,
+    titulo: String,
+    descripcion: String,
+    alcance: String,
+    icono: ImageVector
+) {
+    var visible by remember { mutableStateOf(false) }
+    var enfocado by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay((indice * 70L).coerceAtMost(350L))
+        visible = true
+    }
+
+    val alphaAnim by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 420),
+        label = "cardAlpha"
+    )
+    val offsetYAnim by animateFloatAsState(
+        targetValue = if (visible) 0f else 24f,
+        animationSpec = tween(durationMillis = 420),
+        label = "cardOffsetY"
+    )
+    val scaleAnim by animateFloatAsState(
+        targetValue = if (enfocado) 1.018f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "cardScale"
+    )
+
+    val colorBorde = if (enfocado) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.45f)
+    val colorFondo = if (enfocado) Color(0xFF1B1638) else TechSurfaceDark
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = alphaAnim
+                translationY = offsetYAnim
+                scaleX = scaleAnim
+                scaleY = scaleAnim
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Enter,
+                            PointerEventType.Press -> enfocado = true
+                            PointerEventType.Exit,
+                            PointerEventType.Release -> enfocado = false
+                            else -> Unit
+                        }
+                    }
+                }
+            },
+        shape = RoundedCornerShape(16.dp),
+        color = colorFondo,
+        border = BorderStroke(if (enfocado) 1.5.dp else 1.dp, colorBorde),
+        shadowElevation = if (enfocado) 10.dp else 2.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1E1B4B).copy(alpha = 0.88f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = icono,
+                        contentDescription = titulo,
+                        tint = if (enfocado) TechSuccessGreen else TechCyanAccent,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = categoria,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = TechCyanAccent
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = TechPurplePrimary.copy(alpha = 0.25f)
+                ) {
+                    Text(
+                        text = if (enfocado) "Destacado" else "Activo",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (enfocado) TechSuccessGreen else Color(0xFFD8B4FE),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.padding(15.dp)) {
+                Text(
+                    text = titulo,
+                    fontSize = 19.sp,
+                    lineHeight = 25.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = descripcion,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    color = TechTextLight
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = alcance,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TechTextMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun VistaInicio(
+    correoUsuario: String? = null,
+    perfilUsuario: PerfilUsuarioData? = null,
+    onNavegar: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    var avisoCanal by remember { mutableStateOf("") }
+
+    ContenedorSeccionEstilizado(
+        titulo = "Bienvenido a TechCorp",
+        subtitulo = "TRANSFORMACIÓN DIGITAL & INGENIERÍA TI",
+        mostrarLogo = true
+    ) {
+        if (correoUsuario != null) {
+            val etiquetaUsuario = perfilUsuario?.usuario?.takeIf { it.isNotBlank() } ?: correoUsuario.substringBefore("@")
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF1E1B4B),
+                border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = "Sesión activa",
+                        tint = TechSuccessGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "@$etiquetaUsuario • $correoUsuario",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFE0F2FE)
+                    )
+                }
+            }
+        }
+
+        BloqueQuienesSomosWeb()
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Text(
+            text = "Rutas de Transformación",
+            style = TituloStyle.copy(fontSize = 22.sp, lineHeight = 28.sp),
+            color = Color(0xFFD8B4FE)
+        )
+        Text(
+            text = "Desliza el carrusel para explorar nuestros frentes estratégicos.",
+            fontSize = 14.sp,
+            color = TechTextMuted,
+            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+        )
+
+        CarruselCasosTransformacion()
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Servicios Ofrecidos",
+            style = TituloStyle.copy(fontSize = 22.sp, lineHeight = 28.sp),
+            color = Color(0xFFD8B4FE)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CardServicioBootstrap(
+            indice = 0,
+            categoria = "SOFTWARE A MEDIDA",
+            titulo = "Sistemas Empresariales y ERP/CRM",
+            descripcion = "Diseñamos aplicaciones web y móviles adaptadas a la operación real de cada área, integrando bases de datos, APIs y control de roles.",
+            alcance = "Incluye: Levantamiento de procesos • Arquitectura escalable • Pruebas y despliegue",
+            icono = Icons.Outlined.Code
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CardServicioBootstrap(
+            indice = 1,
+            categoria = "CLOUD & DEVOPS",
+            titulo = "Infraestructura en la Nube y Sincronización",
+            descripcion = "Implementamos arquitecturas cloud con respaldo continuo, sincronización de datos en tiempo real y continuidad operativa ante cortes de red.",
+            alcance = "Incluye: Bases de datos cloud + local • APIs REST • Monitoreo y alta disponibilidad",
+            icono = Icons.Outlined.CloudDone
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CardServicioBootstrap(
+            indice = 2,
+            categoria = "MOVILIDAD CORPORATIVA",
+            titulo = "Aplicaciones Nativas Android en Kotlin",
+            descripcion = "Creamos apps móviles rápidas e intuitivas con geolocalización, gestión de planillas, formularios validados y experiencia Material Design.",
+            alcance = "Incluye: Kotlin & Compose • Google Maps SDK • Autenticación y control de accesos",
+            icono = Icons.Outlined.Smartphone
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CardServicioBootstrap(
+            indice = 3,
+            categoria = "CIBERSEGURIDAD & GOBERNANZA",
+            titulo = "Seguridad de Datos y Trazabilidad",
+            descripcion = "Protegemos la información corporativa mediante autenticación robusta, políticas de acceso por usuario y registro auditable de operaciones.",
+            alcance = "Incluye: Control de sesiones • Validación de datos • Auditoría de cambios",
+            icono = Icons.Outlined.Security
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CardServicioBootstrap(
+            indice = 4,
+            categoria = "INTELIGENCIA ARTIFICIAL & ANALÍTICA",
+            titulo = "Automatización Inteligente y Datos",
+            descripcion = "Incorporamos flujos asistidos por IA y tableros operativos para acelerar decisiones, clasificar información y reducir tareas repetitivas.",
+            alcance = "Incluye: Automatización de flujos • Indicadores operativos • Integración con APIs",
+            icono = Icons.Outlined.AutoAwesome
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CardServicioBootstrap(
+            indice = 5,
+            categoria = "IOT & OPERACIÓN CONECTADA",
+            titulo = "Monitoreo en Campo y Sedes Distribuidas",
+            descripcion = "Conectamos sucursales, puntos de control y equipos móviles para supervisar estados en tiempo real incluso con conectividad intermitente.",
+            alcance = "Incluye: Soporte offline/online • Alertas de estado • Trazabilidad por sede",
+            icono = Icons.Outlined.Hub
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Canales de Atención Corporativa",
+            style = TituloStyle.copy(fontSize = 22.sp, lineHeight = 28.sp),
+            color = Color(0xFFD8B4FE)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = TechSurfaceDark,
+            border = BorderStroke(1.2.dp, TechCyanAccent.copy(alpha = 0.55f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Atención Directa y Mesa de Ayuda",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            avisoCanal = ""
+                            try {
+                                val uri = Uri.parse("https://wa.me/$WHATSAPP_NUMERO_E164?text=${Uri.encode("Hola TechCorp, deseo información sobre transformación digital.")}")
+                                val intent = Intent(Intent.ACTION_VIEW, uri)
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                avisoCanal = "WhatsApp: $WHATSAPP_NUMERO_FORMATO (sin app externa disponible en este dispositivo)."
+                            }
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF064E3B).copy(alpha = 0.45f),
+                    border = BorderStroke(1.2.dp, TechSuccessGreen.copy(alpha = 0.75f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(TechSuccessGreen.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Chat,
+                                    contentDescription = "WhatsApp TechCorp",
+                                    tint = TechSuccessGreen,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "WHATSAPP COMERCIAL / SOPORTE",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    color = TechSuccessGreen
+                                )
+                                Text(
+                                    text = WHATSAPP_NUMERO_FORMATO,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Respuesta inmediata • Lun a Vie 08:00–19:00",
+                                    fontSize = 12.sp,
+                                    color = TechTextLight.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInNew,
+                            contentDescription = "Abrir chat",
+                            tint = TechSuccessGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhoneInTalk,
+                        contentDescription = "Central telefónica",
+                        tint = TechCyanAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Central Lima: (01) 480-9210",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Mesa de ayuda y seguimiento de proyectos",
+                            fontSize = 12.sp,
+                            color = TechTextMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Email,
+                        contentDescription = "Correo corporativo",
+                        tint = Color(0xFFD8B4FE),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "contacto@techcorp.pe  |  soporte@techcorp.pe",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE0F2FE)
+                        )
+                        Text(
+                            text = "Sede Principal: Lima, Perú",
+                            fontSize = 12.sp,
+                            color = TechTextMuted
+                        )
+                    }
+                }
+
+                if (avisoCanal.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = avisoCanal,
+                        fontSize = 12.sp,
+                        color = TechAmberWarn
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = { onNavegar("Salarios") },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+            ) {
+                Text("Planilla", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            OutlinedButton(
+                onClick = { onNavegar("Contactos") },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.5.dp, TechCyanAccent),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+            ) {
+                Text("Contáctanos", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+            }
+        }
+    }
+}
+
+@Composable
+fun VistaNosotros() {
+    val ubicacionEmpresa = LatLng(-12.0665, -77.0485)
+    val cameraPositionState = rememberCameraPositionState {
+        position = CameraPosition.fromLatLngZoom(ubicacionEmpresa, 15.5f)
+    }
+
+    ContenedorSeccionEstilizado(
+        titulo = "Nuestra Empresa",
+        subtitulo = "MISIÓN, VISIÓN Y SEDE // TECHCORP"
+    ) {
+        Text(
+            text = "Misión: Proveer sistemas tecnológicos seguros y eficientes que impulsen el crecimiento de nuestros clientes a nivel global.",
+            style = ParrafoStyle,
+            color = TechTextLight
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = "Visión: Ser reconocidos internacionalmente como referentes en innovación digital y arquitectura de software.",
+            style = ParrafoStyle,
+            color = TechTextLight
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            listOf(
+                "+120" to "Sistemas",
+                "99.9%" to "Uptime Cloud",
+                "24/7" to "Soporte TI"
+            ).forEach { (valor, etiqueta) ->
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = TechSurfaceDark,
+                    border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = valor,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TechCyanAccent
+                        )
+                        Text(
+                            text = etiqueta,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TechTextMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Text(
+            text = "Ubicación de TechCorp",
+            style = TituloStyle.copy(fontSize = 22.sp, lineHeight = 28.sp),
+            color = Color(0xFFD8B4FE)
+        )
+
+        Text(
+            text = "Av. Brasil / Breña — Lima, Perú",
+            fontSize = 15.sp,
+            color = TechTextMuted,
+            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(250.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .border(BorderStroke(1.8.dp, TechPurpleGlow), RoundedCornerShape(16.dp))
+        ) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraPositionState
+            ) {
+                Marker(
+                    state = MarkerState(position = ubicacionEmpresa),
+                    title = "TechCorp",
+                    snippet = "Sede Corporativa TechCorp - Lima"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun VistaContactos(
+    vm: TechCorpViewModel,
+    historialContactos: List<RegistroContactoItem> = emptyList(),
+    usuarioActualUid: String = ""
+) {
+    var nombre by remember { mutableStateOf("") }
+    var correo by remember { mutableStateOf("") }
+    var telefono by remember { mutableStateOf("") }
+    val servicios = listOf("Software a Medida", "Cloud & Firebase", "App Móvil Android", "Ciberseguridad")
+    var servicioSeleccionado by remember { mutableStateOf(servicios.first()) }
+    var mensaje by remember { mutableStateOf("") }
+
+    var errorNombre by remember { mutableStateOf<String?>(null) }
+    var errorCorreo by remember { mutableStateOf<String?>(null) }
+    var errorTelefono by remember { mutableStateOf<String?>(null) }
+    var errorMensaje by remember { mutableStateOf<String?>(null) }
+
+    var enviando by remember { mutableStateOf(false) }
+    var enviadoExito by remember { mutableStateOf(false) }
+    var mensajeEstado by remember { mutableStateOf("") }
+
+    var comentarioEditando by remember { mutableStateOf<RegistroContactoItem?>(null) }
+    var servicioEdit by remember { mutableStateOf(servicios.first()) }
+    var mensajeEdit by remember { mutableStateOf("") }
+    var errorMensajeEdit by remember { mutableStateOf<String?>(null) }
+    var procesandoCrud by remember { mutableStateOf(false) }
+
+    var comentarioEliminando by remember { mutableStateOf<RegistroContactoItem?>(null) }
+
+    if (comentarioEditando != null) {
+        val itemEditar = comentarioEditando!!
+        AlertDialog(
+            onDismissRequest = { if (!procesandoCrud) comentarioEditando = null },
+            containerColor = TechSurfaceDark,
+            titleContentColor = Color.White,
+            textContentColor = TechTextLight,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.border(BorderStroke(1.5.dp, TechCyanAccent), RoundedCornerShape(20.dp)),
+            title = {
+                Text(
+                    text = "Editar tu Comentario",
+                    style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                    color = TechCyanAccent
+                )
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "Área tecnológica:",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TechTextMuted
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        servicios.take(2).forEach { srv ->
+                            val activo = servicioEdit == srv
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { servicioEdit = srv },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (activo) TechPurplePrimary else TechCardDark,
+                                border = BorderStroke(1.dp, if (activo) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = srv,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        servicios.drop(2).forEach { srv ->
+                            val activo = servicioEdit == srv
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { servicioEdit = srv },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (activo) TechPurplePrimary else TechCardDark,
+                                border = BorderStroke(1.dp, if (activo) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = srv,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    CampoMaterialTech(
+                        valor = mensajeEdit,
+                        onValorChange = { mensajeEdit = it; errorMensajeEdit = null },
+                        etiqueta = "Comentario o consulta *",
+                        icono = Icons.AutoMirrored.Outlined.Message,
+                        errorTexto = errorMensajeEdit,
+                        unaLinea = false
+                    )
+                }
+            },
+            confirmButton = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { comentarioEditando = null },
+                        enabled = !procesandoCrud,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Cancelar", fontSize = 13.sp, color = TechTextMuted)
+                    }
+                    Button(
+                        onClick = {
+                            vm.editarContactoPropio(
+                                item = itemEditar,
+                                nuevoServicio = servicioEdit,
+                                nuevoMensaje = mensajeEdit,
+                                onErrorMensaje = { errorMensajeEdit = it },
+                                onEstadoCarga = { procesandoCrud = it },
+                                onResultado = { ok, msg ->
+                                    enviadoExito = ok
+                                    mensajeEstado = msg
+                                    if (ok) comentarioEditando = null
+                                }
+                            )
+                        },
+                        enabled = !procesandoCrud,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+                    ) {
+                        if (procesandoCrud) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Text("Guardar", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (comentarioEliminando != null) {
+        val itemEliminar = comentarioEliminando!!
+        AlertDialog(
+            onDismissRequest = { if (!procesandoCrud) comentarioEliminando = null },
+            containerColor = TechSurfaceDark,
+            titleContentColor = Color.White,
+            textContentColor = TechTextLight,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.border(BorderStroke(1.5.dp, TechErrorRed), RoundedCornerShape(20.dp)),
+            title = {
+                Text(
+                    text = "Eliminar Comentario",
+                    style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                    color = TechErrorRed
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas eliminar tu comentario sobre \"${itemEliminar.servicio}\"? Esta acción no se puede deshacer.",
+                    style = ParrafoStyle.copy(fontSize = 17.sp, lineHeight = 24.sp),
+                    color = TechTextLight
+                )
+            },
+            confirmButton = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { comentarioEliminando = null },
+                        enabled = !procesandoCrud,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Cancelar", fontSize = 13.sp, color = TechTextMuted)
+                    }
+                    Button(
+                        onClick = {
+                            vm.eliminarContactoPropio(
+                                item = itemEliminar,
+                                onEstadoCarga = { procesandoCrud = it },
+                                onResultado = { ok, msg ->
+                                    enviadoExito = ok
+                                    mensajeEstado = msg
+                                    if (ok) comentarioEliminando = null
+                                }
+                            )
+                        },
+                        enabled = !procesandoCrud,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TechErrorRed)
+                    ) {
+                        if (procesandoCrud) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Text("Eliminar", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    ContenedorSeccionEstilizado(
+        titulo = "Formulario de Contacto",
+        subtitulo = "CANAL CORPORATIVO // TECHCORP"
+    ) {
+        Text(
+            text = "Selecciona el área tecnológica y envíanos tu requerimiento.",
+            style = ParrafoStyle.copy(fontSize = 18.sp, lineHeight = 25.sp),
+            color = TechTextMuted
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            servicios.take(2).forEach { srv ->
+                val activo = servicioSeleccionado == srv
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { servicioSeleccionado = srv },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (activo) TechPurplePrimary else TechSurfaceDark,
+                    border = BorderStroke(1.dp, if (activo) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = srv,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            servicios.drop(2).forEach { srv ->
+                val activo = servicioSeleccionado == srv
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { servicioSeleccionado = srv },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (activo) TechPurplePrimary else TechSurfaceDark,
+                    border = BorderStroke(1.dp, if (activo) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = srv,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        CampoMaterialTech(
+            valor = nombre,
+            onValorChange = { nombre = it; errorNombre = null },
+            etiqueta = "Nombre completo *",
+            icono = Icons.Outlined.Person,
+            errorTexto = errorNombre
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = correo,
+            onValorChange = { correo = it; errorCorreo = null },
+            etiqueta = "Correo corporativo o personal *",
+            icono = Icons.Outlined.Email,
+            errorTexto = errorCorreo,
+            keyboardType = KeyboardType.Email
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = telefono,
+            onValorChange = { nuevo ->
+                telefono = nuevo.filter { it.isDigit() }.take(9)
+                errorTelefono = null
+            },
+            etiqueta = "Teléfono celular (9 dígitos, inicia con 9) *",
+            icono = Icons.Outlined.Phone,
+            errorTexto = errorTelefono,
+            keyboardType = KeyboardType.Phone
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = mensaje,
+            onValorChange = { mensaje = it; errorMensaje = null },
+            etiqueta = "Detalle del proyecto o consulta *",
+            icono = Icons.AutoMirrored.Outlined.Message,
+            errorTexto = errorMensaje,
+            unaLinea = false
+        )
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Button(
+            onClick = {
+                mensajeEstado = ""
+                vm.enviarFormularioContacto(
+                    nombre = nombre,
+                    correo = correo,
+                    telefono = telefono,
+                    servicio = servicioSeleccionado,
+                    mensaje = mensaje,
+                    onErrorCampos = { eN, eC, eT, eM ->
+                        errorNombre = eN
+                        errorCorreo = eC
+                        errorTelefono = eT
+                        errorMensaje = eM
+                    },
+                    onEstadoCarga = { enviando = it },
+                    onResultado = { ok, texto ->
+                        enviadoExito = ok
+                        mensajeEstado = texto
+                        if (ok) {
+                            nombre = ""
+                            correo = ""
+                            telefono = ""
+                            mensaje = ""
+                        }
+                    }
+                )
+            },
+            enabled = !enviando,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+        ) {
+            if (enviando) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
+            } else {
+                Text("Enviar Datos", fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Color.White)
+            }
+        }
+
+        if (mensajeEstado.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = if (enviadoExito) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFF450A0A).copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, if (enviadoExito) TechSuccessGreen else TechErrorRed)
+            ) {
+                Text(
+                    text = mensajeEstado,
+                    style = ParrafoStyle.copy(fontSize = 17.sp, lineHeight = 23.sp),
+                    color = if (enviadoExito) TechSuccessGreen else TechErrorRed,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+
+        if (historialContactos.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(22.dp))
+            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Solicitudes y Comentarios (Firestore)",
+                style = TituloStyle.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                color = TechCyanAccent
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            historialContactos.forEach { item ->
+                val esPropio = usuarioActualUid.isNotBlank() && item.uid == usuarioActualUid
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = TechSurfaceDark,
+                    border = BorderStroke(
+                        1.dp,
+                        if (esPropio) TechCyanAccent.copy(alpha = 0.7f) else TechPurpleGlow.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${item.nombre} • ${item.servicio}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = if (esPropio) "Tu comentario • ${item.correo}" else item.correo,
+                                    fontSize = 12.sp,
+                                    color = if (esPropio) TechSuccessGreen else TechCyanAccent
+                                )
+                            }
+                            if (esPropio) {
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            servicioEdit = item.servicio
+                                            mensajeEdit = item.mensaje
+                                            errorMensajeEdit = null
+                                            comentarioEditando = item
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Editar comentario",
+                                            tint = TechCyanAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { comentarioEliminando = item }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Eliminar comentario",
+                                            tint = TechErrorRed,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (item.mensaje.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = item.mensaje,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = TechTextLight
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VistaLogin(
+    vm: TechCorpViewModel,
+    usuarioActualEmail: String? = null,
+    avisoRutaProtegida: String = ""
+) {
+    val context = LocalContext.current
+    var modoRegistro by remember { mutableStateOf(false) }
+    var nombreUsuario by remember { mutableStateOf("") }
+    var usuarioAlias by remember { mutableStateOf("") }
+    var correo by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmarPassword by remember { mutableStateOf("") }
+    var fotoBase64 by remember { mutableStateOf("") }
+
+    var errorNombre by remember { mutableStateOf<String?>(null) }
+    var errorUsuario by remember { mutableStateOf<String?>(null) }
+    var errorCorreo by remember { mutableStateOf<String?>(null) }
+    var errorPassword by remember { mutableStateOf<String?>(null) }
+    var errorConfirmar by remember { mutableStateOf<String?>(null) }
+    var errorGeneral by remember { mutableStateOf("") }
+    var avisoExito by remember { mutableStateOf("") }
+    var procesando by remember { mutableStateOf(false) }
+
+    val selectorFotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val base64 = uriABase64Redimensionado(context, uri)
+            if (base64 != null) {
+                fotoBase64 = base64
+                errorGeneral = ""
+            } else {
+                errorGeneral = "No se pudo procesar la imagen seleccionada."
+            }
+        }
+    }
+
+    val previewFoto = remember(fotoBase64) { base64AImageBitmap(fotoBase64) }
+
+    ContenedorSeccionEstilizado(
+        titulo = if (modoRegistro) "Crear Cuenta" else "Acceso Corporativo",
+        subtitulo = if (modoRegistro) "REGISTRO EN AUTH & FIRESTORE" else "INICIO DE SESIÓN // TECHCORP",
+        mostrarLogo = !modoRegistro || previewFoto == null
+    ) {
+        if (avisoRutaProtegida.isNotEmpty()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF422006).copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, TechAmberWarn)
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Ruta protegida",
+                        tint = TechAmberWarn,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = avisoRutaProtegida,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TechAmberWarn
+                    )
+                }
+            }
+        }
+
+        if (usuarioActualEmail != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF1E1B4B),
+                border = BorderStroke(1.dp, TechCyanAccent)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(text = "Sesión iniciada actualmente como:", fontSize = 14.sp, color = TechTextMuted)
+                    Text(text = usuarioActualEmail, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { vm.cerrarSesion() },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, TechErrorRed),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = "Cerrar sesión actual", color = TechErrorRed, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (modoRegistro) {
+            if (previewFoto != null) {
+                Box(
+                    modifier = Modifier
+                        .size(112.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .clip(CircleShape)
+                        .border(BorderStroke(2.5.dp, TechCyanAccent), CircleShape)
+                ) {
+                    Image(
+                        bitmap = previewFoto,
+                        contentDescription = "Foto seleccionada",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            OutlinedButton(
+                onClick = { selectorFotoLauncher.launch("image/*") },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.5.dp, TechCyanAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AddAPhoto,
+                    contentDescription = "Subir foto",
+                    tint = TechCyanAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (fotoBase64.isNotEmpty()) "Cambiar foto (${FOTO_PERFIL_PX}x${FOTO_PERFIL_PX} px)" else "Subir foto de perfil (${FOTO_PERFIL_PX}x${FOTO_PERFIL_PX} px)",
+                    color = TechCyanAccent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+
+            CampoMaterialTech(
+                valor = nombreUsuario,
+                onValorChange = { nombreUsuario = it; errorNombre = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+                etiqueta = "Nombre y apellido *",
+                icono = Icons.Outlined.Badge,
+                errorTexto = errorNombre
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            CampoMaterialTech(
+                valor = usuarioAlias,
+                onValorChange = { usuarioAlias = it; errorUsuario = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+                etiqueta = "Nombre de usuario *",
+                icono = Icons.Outlined.AccountCircle,
+                errorTexto = errorUsuario
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        CampoMaterialTech(
+            valor = correo,
+            onValorChange = { correo = it; errorCorreo = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+            etiqueta = "Correo electrónico *",
+            icono = Icons.Outlined.Email,
+            errorTexto = errorCorreo,
+            keyboardType = KeyboardType.Email
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = password,
+            onValorChange = { password = it; errorPassword = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+            etiqueta = "Contraseña *",
+            icono = Icons.Outlined.Lock,
+            errorTexto = errorPassword,
+            esPassword = true,
+            keyboardType = KeyboardType.Password
+        )
+
+        if (modoRegistro) {
+            Spacer(modifier = Modifier.height(14.dp))
+            CampoMaterialTech(
+                valor = confirmarPassword,
+                onValorChange = { confirmarPassword = it; errorConfirmar = null; errorGeneral = ""; avisoExito = "" },
+                etiqueta = "Confirmar contraseña *",
+                icono = Icons.Outlined.LockReset,
+                errorTexto = errorConfirmar,
+                esPassword = true,
+                keyboardType = KeyboardType.Password
+            )
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Button(
+            onClick = {
+                avisoExito = ""
+                vm.autenticar(
+                    modoRegistro = modoRegistro,
+                    nombre = nombreUsuario,
+                    usuario = usuarioAlias,
+                    correo = correo,
+                    password = password,
+                    confirmarPassword = confirmarPassword,
+                    fotoBase64 = fotoBase64,
+                    onErrorCampos = { eN, eU, eC, eP, eCf ->
+                        errorNombre = eN
+                        errorUsuario = eU
+                        errorCorreo = eC
+                        errorPassword = eP
+                        errorConfirmar = eCf
+                    },
+                    onEstadoCarga = { procesando = it },
+                    onErrorGeneral = { errorGeneral = it }
+                )
+            },
+            enabled = !procesando,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+        ) {
+            if (procesando) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
+            } else {
+                Text(
+                    text = if (modoRegistro) "Registrarse y Guardar" else "Ingresar al Sistema",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color = Color.White
+                )
+            }
+        }
+
+        if (!modoRegistro) {
+            TextButton(
+                onClick = {
+                    errorGeneral = ""
+                    avisoExito = ""
+                    vm.recuperarPassword(
+                        correo = correo,
+                        onErrorCorreo = { errC -> errorCorreo = errC },
+                        onEstadoCarga = { cargando -> procesando = cargando },
+                        onResultado = { ok, msg ->
+                            if (ok) {
+                                avisoExito = msg
+                            } else {
+                                errorGeneral = msg
+                            }
+                        }
+                    )
+                },
+                enabled = !procesando,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "¿Olvidaste tu contraseña?",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFD8B4FE)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        TextButton(
+            onClick = {
+                modoRegistro = !modoRegistro
+                errorNombre = null
+                errorUsuario = null
+                errorCorreo = null
+                errorPassword = null
+                errorConfirmar = null
+                errorGeneral = ""
+                avisoExito = ""
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (modoRegistro) "¿Ya tienes cuenta? Inicia sesión aquí" else "¿No tienes cuenta? Regístrate aquí",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TechCyanAccent
+            )
+        }
+
+        if (avisoExito.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF064E3B).copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, TechSuccessGreen)
+            ) {
+                Text(
+                    text = avisoExito,
+                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp),
+                    color = TechSuccessGreen,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        if (errorGeneral.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF450A0A).copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, TechErrorRed)
+            ) {
+                Text(
+                    text = errorGeneral,
+                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp),
+                    color = TechErrorRed,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun VistaEditarPerfil(
+    vm: TechCorpViewModel,
+    perfilUsuario: PerfilUsuarioData?,
+    correoActual: String,
+    fotoBitmap: ImageBitmap?
+) {
+    val context = LocalContext.current
+    val usuarioInicial = perfilUsuario?.usuario?.takeIf { it.isNotBlank() } ?: correoActual.substringBefore("@")
+    var nuevoUsuario by remember(usuarioInicial) { mutableStateOf(usuarioInicial) }
+    var errorUsuario by remember { mutableStateOf<String?>(null) }
+    var guardandoUsuario by remember { mutableStateOf(false) }
+    var estadoPerfil by remember { mutableStateOf("") }
+    var exitoPerfil by remember { mutableStateOf(false) }
+
+    var mostrarModalPassword by remember { mutableStateOf(false) }
+    var passActual by remember { mutableStateOf("") }
+    var passNueva by remember { mutableStateOf("") }
+    var passConfirmar by remember { mutableStateOf("") }
+    var errorPassActual by remember { mutableStateOf<String?>(null) }
+    var errorPassNueva by remember { mutableStateOf<String?>(null) }
+    var errorPassConfirm by remember { mutableStateOf<String?>(null) }
+    var actualizandoPass by remember { mutableStateOf(false) }
+
+    val selectorFotoPerfilLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val base64 = uriABase64Redimensionado(context, uri)
+            if (base64 != null) {
+                estadoPerfil = ""
+                vm.guardarFotoPerfilDesdeCodigo(
+                    fotoBase64 = base64,
+                    onEstadoCarga = { cargando -> guardandoUsuario = cargando },
+                    onResultado = { ok, msg ->
+                        exitoPerfil = ok
+                        estadoPerfil = msg
+                    }
+                )
+            } else {
+                exitoPerfil = false
+                estadoPerfil = "No se pudo procesar la imagen seleccionada."
+            }
+        }
+    }
+
+    if (mostrarModalPassword) {
+        AlertDialog(
+            onDismissRequest = { if (!actualizandoPass) mostrarModalPassword = false },
+            containerColor = TechSurfaceDark,
+            titleContentColor = Color.White,
+            textContentColor = TechTextLight,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.border(
+                BorderStroke(1.5.dp, TechCyanAccent),
+                RoundedCornerShape(20.dp)
+            ),
+            title = {
+                Text(
+                    text = "Actualizar Contraseña",
+                    style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                    color = TechCyanAccent
+                )
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    CampoMaterialTech(
+                        valor = passActual,
+                        onValorChange = { passActual = it; errorPassActual = null },
+                        etiqueta = "Contraseña actual *",
+                        icono = Icons.Outlined.Lock,
+                        errorTexto = errorPassActual,
+                        esPassword = true,
+                        keyboardType = KeyboardType.Password
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    CampoMaterialTech(
+                        valor = passNueva,
+                        onValorChange = { passNueva = it; errorPassNueva = null },
+                        etiqueta = "Nueva contraseña *",
+                        icono = Icons.Outlined.LockReset,
+                        errorTexto = errorPassNueva,
+                        esPassword = true,
+                        keyboardType = KeyboardType.Password
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    CampoMaterialTech(
+                        valor = passConfirmar,
+                        onValorChange = { passConfirmar = it; errorPassConfirm = null },
+                        etiqueta = "Confirmar nueva contraseña *",
+                        icono = Icons.Outlined.LockReset,
+                        errorTexto = errorPassConfirm,
+                        esPassword = true,
+                        keyboardType = KeyboardType.Password
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.cambiarPasswordConValidacion(
+                            passwordActual = passActual,
+                            passwordNueva = passNueva,
+                            confirmarNueva = passConfirmar,
+                            onErrorCampos = { eAct, eNue, eConf ->
+                                errorPassActual = eAct
+                                errorPassNueva = eNue
+                                errorPassConfirm = eConf
+                            },
+                            onEstadoCarga = { cargando -> actualizandoPass = cargando },
+                            onResultado = { ok, msg ->
+                                exitoPerfil = ok
+                                estadoPerfil = msg
+                                if (ok) {
+                                    passActual = ""
+                                    passNueva = ""
+                                    passConfirmar = ""
+                                    mostrarModalPassword = false
+                                }
+                            }
+                        )
+                    },
+                    enabled = !actualizandoPass,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+                ) {
+                    if (actualizandoPass) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                    } else {
+                        Text("Guardar Clave", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { mostrarModalPassword = false },
+                    enabled = !actualizandoPass
+                ) {
+                    Text("Cancelar", color = TechTextMuted)
+                }
+            }
+        )
+    }
+
+    ContenedorSeccionEstilizado(
+        titulo = "Editar Perfil",
+        subtitulo = "CUENTA ACTIVA // TECHCORP"
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (fotoBitmap != null) {
+                Image(
+                    bitmap = fotoBitmap,
+                    contentDescription = "Foto de perfil del usuario",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(110.dp)
+                        .clip(CircleShape)
+                        .border(BorderStroke(2.5.dp, TechCyanAccent), CircleShape)
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_techcorp_logo),
+                    contentDescription = "Logo TechCorp",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(110.dp)
+                        .clip(CircleShape)
+                        .border(BorderStroke(2.5.dp, TechPurpleGlow), CircleShape)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = perfilUsuario?.nombre?.takeIf { it.isNotBlank() } ?: correoActual.substringBefore("@"),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White
+            )
+            Text(
+                text = correoActual,
+                fontSize = 14.sp,
+                color = TechTextMuted
+            )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        CampoMaterialTech(
+            valor = nuevoUsuario,
+            onValorChange = { nuevoUsuario = it; errorUsuario = null; estadoPerfil = "" },
+            etiqueta = "Nombre de usuario *",
+            icono = Icons.Outlined.AccountCircle,
+            errorTexto = errorUsuario
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = {
+                estadoPerfil = ""
+                vm.guardarNombreUsuario(
+                    nuevoUsuario = nuevoUsuario,
+                    onError = { errU -> errorUsuario = errU },
+                    onEstadoCarga = { cargando -> guardandoUsuario = cargando },
+                    onResultado = { ok, msg ->
+                        exitoPerfil = ok
+                        estadoPerfil = msg
+                    }
+                )
+            },
+            enabled = !guardandoUsuario,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+        ) {
+            if (guardandoUsuario) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(22.dp))
+            } else {
+                Text("Actualizar Nombre de Usuario", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedButton(
+            onClick = { selectorFotoPerfilLauncher.launch("image/*") },
+            enabled = !guardandoUsuario,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, TechPurpleGlow),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.AddAPhoto,
+                contentDescription = "Foto de perfil",
+                tint = Color(0xFFD8B4FE),
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (fotoBitmap != null) "Editar Foto de Perfil" else "Añadir Foto de Perfil",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFD8B4FE)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedButton(
+            onClick = {
+                errorPassActual = null
+                errorPassNueva = null
+                errorPassConfirm = null
+                estadoPerfil = ""
+                mostrarModalPassword = true
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, TechCyanAccent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.LockReset,
+                contentDescription = "Actualizar contraseña",
+                tint = TechCyanAccent,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Actualizar Contraseña", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+        }
+
+        if (estadoPerfil.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = if (exitoPerfil) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFF450A0A).copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, if (exitoPerfil) TechSuccessGreen else TechErrorRed)
+            ) {
+                Text(
+                    text = estadoPerfil,
+                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp),
+                    color = if (exitoPerfil) TechSuccessGreen else TechErrorRed,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun VistaSalario(
+    vm: TechCorpViewModel,
+    recienteLogin: Boolean = false,
+    historialSalarios: List<RegistroSalarioItem> = emptyList()
+) {
+    var trabajador by remember { mutableStateOf("") }
+    var cargo by remember { mutableStateOf("") }
+    var sueldoBase by remember { mutableStateOf("") }
+    var descuentoLey by remember { mutableStateOf("13") }
+
+    var errorTrabajador by remember { mutableStateOf<String?>(null) }
+    var errorSueldo by remember { mutableStateOf<String?>(null) }
+    var errorDescuento by remember { mutableStateOf<String?>(null) }
+
+    var calculando by remember { mutableStateOf(false) }
+    var resultadoCalculo by remember { mutableStateOf("") }
+    var avisoSync by remember { mutableStateOf("") }
+
+    ContenedorSeccionEstilizado(
+        titulo = "Control de Salarios",
+        subtitulo = if (recienteLogin) "OFFLINE-FIRST // SQLITE + FIRESTORE" else "CÁLCULO DE SALARIO NETO // TECHCORP"
+    ) {
+        if (recienteLogin) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF2E1065),
+                border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.6f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Persistencia SQLite + Cloud Firestore",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFF3E8FF),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            vm.sincronizarSalariosOffline { msg -> avisoSync = msg }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Sync,
+                            contentDescription = "Sincronizar",
+                            tint = TechCyanAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Sync", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+                    }
+                }
+            }
+        }
+
+        if (avisoSync.isNotEmpty()) {
+            Text(
+                text = avisoSync,
+                fontSize = 13.sp,
+                color = TechCyanAccent,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+        }
+
+        CampoMaterialTech(
+            valor = trabajador,
+            onValorChange = { trabajador = it; errorTrabajador = null },
+            etiqueta = "Nombre del trabajador *",
+            icono = Icons.Outlined.Person,
+            errorTexto = errorTrabajador
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = cargo,
+            onValorChange = { cargo = it },
+            etiqueta = "Cargo / Especialidad (ej. Arquitecto Cloud)",
+            icono = Icons.Outlined.WorkOutline
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = sueldoBase,
+            onValorChange = { sueldoBase = it; errorSueldo = null },
+            etiqueta = "Sueldo base (S/.) *",
+            icono = Icons.Outlined.Payments,
+            errorTexto = errorSueldo,
+            keyboardType = KeyboardType.Decimal
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        CampoMaterialTech(
+            valor = descuentoLey,
+            onValorChange = { descuentoLey = it; errorDescuento = null },
+            etiqueta = "Descuento de ley (%) *",
+            icono = Icons.Outlined.Percent,
+            errorTexto = errorDescuento,
+            keyboardType = KeyboardType.Decimal
+        )
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Button(
+            onClick = {
+                resultadoCalculo = ""
+                avisoSync = ""
+                vm.calcularYGuardarSalario(
+                    trabajador = trabajador,
+                    cargo = cargo,
+                    sueldoBaseStr = sueldoBase,
+                    descuentoStr = descuentoLey,
+                    onErrorCampos = { eT, eB, eD ->
+                        errorTrabajador = eT
+                        errorSueldo = eB
+                        errorDescuento = eD
+                    },
+                    onEstadoCarga = { calculando = it },
+                    onResultado = { resumen ->
+                        resultadoCalculo = resumen
+                        trabajador = ""
+                        cargo = ""
+                        sueldoBase = ""
+                    }
+                )
+            },
+            enabled = !calculando,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+        ) {
+            if (calculando) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
+            } else {
+                Text(
+                    text = "Calcular y Registrar Salario",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = Color.White
+                )
+            }
+        }
+
+        if (resultadoCalculo.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF064E3B).copy(alpha = 0.45f),
+                border = BorderStroke(1.2.dp, TechSuccessGreen)
+            ) {
+                Text(
+                    text = resultadoCalculo,
+                    style = ParrafoStyle.copy(fontSize = 18.sp, lineHeight = 26.sp),
+                    color = Color.White,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        }
+
+        if (historialSalarios.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "Planilla Reciente (SQLite + Firestore)",
+                style = TituloStyle.copy(fontSize = 19.sp, lineHeight = 24.sp),
+                color = TechCyanAccent
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            historialSalarios.forEach { item ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = TechSurfaceDark,
+                    border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.trabajador,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "${item.cargo} • Base: S/. ${"%.2f".format(item.sueldoBase)}",
+                                fontSize = 13.sp,
+                                color = TechTextMuted
+                            )
+                            Text(
+                                text = if (item.sincronizado) "☁ Sincronizado en nube" else "💾 Guardado local (pendiente sync)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (item.sincronizado) TechCyanAccent else TechAmberWarn
+                            )
+                        }
+                        Text(
+                            text = "S/. ${"%.2f".format(item.salarioNeto)}",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TechSuccessGreen
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

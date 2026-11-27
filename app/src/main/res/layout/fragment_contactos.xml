@@ -1,0 +1,8 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="20dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView style="@style/StyleTitulo" android:text="Contacto Directo"/>
+        <EditText android:id="@+id/etNombreContacto" style="@style/StyleParrafo" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Nombre" android:layout_marginTop="16dp"/>
+        <EditText android:id="@+id/etCorreoContacto" style="@style/StyleParrafo" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Correo" android:layout_marginTop="12dp"/>
+        <Button android:id="@+id/btnEnviarContacto" style="@style/StyleParrafo" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Enviar Datos" android:backgroundTint="@color/primary" android:textColor="@color/white" android:layout_marginTop="20dp"/>
+    </LinearLayout>
+</ScrollView>

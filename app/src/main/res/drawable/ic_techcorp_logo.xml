@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="256dp"
+    android:height="256dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+
+    <!-- Fondo oscuro tecnológico -->
+    <path
+        android:fillColor="#0B1120"
+        android:pathData="M128,12 A116,116 0 1,1 127.9,12 Z" />
+
+    <!-- Anillo exterior morado/violeta tech -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M128,18 A110,110 0 1,1 127.9,18 Z"
+        android:strokeWidth="6"
+        android:strokeColor="#9333EA" />
+
+    <!-- Hexágono interior -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M128,44 L198,84 L198,172 L128,212 L58,172 L58,84 Z"
+        android:strokeWidth="5"
+        android:strokeColor="#0EA5E9" />
+
+    <!-- Monograma T -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M78,86 L178,86 L178,106 L138,106 L138,176 L118,176 L118,106 L78,106 Z" />
+
+    <!-- Nodo de acento -->
+    <path
+        android:fillColor="#9333EA"
+        android:pathData="M168,144 A14,14 0 1,1 167.9,144 Z" />
+</vector>
