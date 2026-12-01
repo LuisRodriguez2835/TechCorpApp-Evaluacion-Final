@@ -38,7 +38,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
 
     private val prefs = application.applicationContext.getSharedPreferences("techcorp_prefs", Context.MODE_PRIVATE)
     private val repository = TechCorpRepository(context = application.applicationContext)
-    private val vistasProtegidas = setOf("Salarios", "Contactos", "Editar Perfil", "Soporte")
+    private val vistasProtegidas = setOf(
+        "Portafolio", "Cotizador", "Salarios", "Contactos", "Editar Perfil", "Soporte"
+    )
     private val seccionesValidas = setOf(
         "Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Login", "Salarios", "Soporte", "Editar Perfil"
     )
@@ -149,6 +151,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun sincronizarSalariosOffline(onAviso: (String) -> Unit = {}) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
+        if (!estaAutenticado) {
+            navegarA("Salarios")
+            return
+        }
         repository.sincronizarTodoOffline()
         repository.sincronizarSalariosPendientes { actualizados, cantidad ->
             _uiState.update {
@@ -239,9 +246,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                 seccionActual = "Login",
                 avisoRutaProtegida = "",
                 mensajeBienvenida = "",
-                historialSalarios = repository.obtenerSalariosLocales(),
-                historialContactos = repository.obtenerContactosLocales(),
-                historialCotizaciones = repository.obtenerCotizacionesLocales(),
+                historialSalarios = emptyList(),
+                historialContactos = emptyList(),
+                historialCotizaciones = emptyList(),
                 historialTickets = emptyList()
             )
         }
@@ -251,8 +258,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         passwordActual: String,
         onErrorPassword: (String?) -> Unit,
         onEstadoCarga: (Boolean) -> Unit,
-        onErrorGeneral: (String) -> Unit
+        onErrorGeneral: (String) -> Unit,
+        onEliminacionCompletada: () -> Unit = {}
     ) {
+        _uiState.update { it.copy(avisoRutaProtegida = "") }
         if (passwordActual.trim().isEmpty()) {
             onErrorPassword("Ingresa tu contraseña actual para confirmar la eliminación.")
             return
@@ -273,14 +282,15 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                         perfilUsuario = null,
                         sesionIniciada = false,
                         seccionActual = "Login",
-                        avisoRutaProtegida = "Cuenta eliminada. Inicia sesión o regístrate nuevamente.",
+                        avisoRutaProtegida = "",
                         mensajeBienvenida = "",
-                        historialSalarios = repository.obtenerSalariosLocales(),
-                        historialContactos = repository.obtenerContactosLocales(),
-                        historialCotizaciones = repository.obtenerCotizacionesLocales(),
+                        historialSalarios = emptyList(),
+                        historialContactos = emptyList(),
+                        historialCotizaciones = emptyList(),
                         historialTickets = emptyList()
                     )
                 }
+                onEliminacionCompletada()
             },
             onError = { err ->
                 onEstadoCarga(false)
@@ -448,10 +458,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onResultado: (exito: Boolean, msg: String) -> Unit
     ) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
         val uid = _uiState.value.perfilUsuario?.uid
             ?: _uiState.value.usuarioActual?.uid
             ?: repository.obtenerUidActivo()
-        if (uid.isBlank()) {
+        if (!estaAutenticado || uid.isBlank()) {
             navegarA("Editar Perfil")
             return
         }
@@ -500,10 +511,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onResultado: (exito: Boolean, msg: String) -> Unit
     ) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
         val uid = _uiState.value.perfilUsuario?.uid
             ?: _uiState.value.usuarioActual?.uid
             ?: repository.obtenerUidActivo()
-        if (uid.isBlank()) {
+        if (!estaAutenticado || uid.isBlank()) {
             navegarA("Editar Perfil")
             return
         }
@@ -651,6 +663,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onResultado: (exito: Boolean, msg: String) -> Unit
     ) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
+        if (!estaAutenticado) {
+            navegarA("Contactos")
+            return
+        }
         val uidActual = _uiState.value.perfilUsuario?.uid
             ?: _uiState.value.usuarioActual?.uid
             ?: repository.obtenerUidActivo()
@@ -689,6 +706,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onResultado: (exito: Boolean, msg: String) -> Unit
     ) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
+        if (!estaAutenticado) {
+            navegarA("Contactos")
+            return
+        }
         val uidActual = _uiState.value.perfilUsuario?.uid
             ?: _uiState.value.usuarioActual?.uid
             ?: repository.obtenerUidActivo()
@@ -796,6 +818,12 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onResultado: (exito: Boolean, msg: String) -> Unit
     ) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
+        if (!estaAutenticado) {
+            navegarA("Cotizador")
+            return
+        }
+
         val cliLimpio = cliente.trim()
         val mailLimpio = correo.trim()
         val errCli = if (cliLimpio.length < 3) "Ingresa tu nombre o empresa (mín. 3 caracteres)." else null

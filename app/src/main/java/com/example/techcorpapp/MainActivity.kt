@@ -174,7 +174,7 @@ class MainActivity : AppCompatActivity() {
                     val opcionesMenu = if (estaLogueado) {
                         listOf("Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Salarios", "Soporte", "Editar Perfil")
                     } else {
-                        listOf("Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Login", "Salarios", "Soporte")
+                        listOf("Inicio", "Nosotros", "Login")
                     }
 
                     val iconosMenu = mapOf(
@@ -195,11 +195,16 @@ class MainActivity : AppCompatActivity() {
 
                     LaunchedEffect(state.seccionActual, containerMontado, estaLogueado) {
                         if (containerMontado && !isFinishing && !isDestroyed && findViewById<View>(R.id.fragment_container_view) != null) {
-                            val seccionResuelta = if (state.seccionActual == "Login" && estaLogueado) {
-                                vm.navegarA("Inicio")
-                                "Inicio"
-                            } else {
-                                state.seccionActual
+                            val seccionResuelta = when {
+                                state.seccionActual == "Login" && estaLogueado -> {
+                                    vm.navegarA("Inicio")
+                                    "Inicio"
+                                }
+                                vm.esVistaProtegida(state.seccionActual) && !estaLogueado -> {
+                                    vm.navegarA(state.seccionActual)
+                                    "Login"
+                                }
+                                else -> state.seccionActual
                             }
 
                             val fragmentDestino: Fragment = when (seccionResuelta) {
@@ -227,7 +232,15 @@ class MainActivity : AppCompatActivity() {
 
                     if (mostrarModalEliminarCuenta) {
                         AlertDialog(
-                            onDismissRequest = { if (!eliminandoCuenta) mostrarModalEliminarCuenta = false },
+                            onDismissRequest = {
+                                if (!eliminandoCuenta) {
+                                    vm.limpiarAvisoRuta()
+                                    mostrarModalEliminarCuenta = false
+                                    passEliminarCuenta = ""
+                                    errorPassEliminar = null
+                                    errorGeneralEliminar = ""
+                                }
+                            },
                             containerColor = TechSurfaceDark,
                             titleContentColor = Color.White,
                             textContentColor = TechTextLight,
@@ -276,16 +289,19 @@ class MainActivity : AppCompatActivity() {
                             confirmButton = {
                                 Button(
                                     onClick = {
+                                        vm.limpiarAvisoRuta()
                                         vm.eliminarCuentaConConfirmacion(
                                             passwordActual = passEliminarCuenta,
                                             onErrorPassword = { errorPassEliminar = it },
                                             onEstadoCarga = { eliminandoCuenta = it },
-                                            onErrorGeneral = { errorGeneralEliminar = it }
+                                            onErrorGeneral = { errorGeneralEliminar = it },
+                                            onEliminacionCompletada = {
+                                                mostrarModalEliminarCuenta = false
+                                                passEliminarCuenta = ""
+                                                errorPassEliminar = null
+                                                errorGeneralEliminar = ""
+                                            }
                                         )
-                                        if (passEliminarCuenta.isNotBlank() && errorGeneralEliminar.isBlank() && !eliminandoCuenta) {
-                                            mostrarModalEliminarCuenta = false
-                                            passEliminarCuenta = ""
-                                        }
                                     },
                                     enabled = !eliminandoCuenta,
                                     shape = RoundedCornerShape(10.dp),
@@ -305,6 +321,7 @@ class MainActivity : AppCompatActivity() {
                             dismissButton = {
                                 TextButton(
                                     onClick = {
+                                        vm.limpiarAvisoRuta()
                                         mostrarModalEliminarCuenta = false
                                         passEliminarCuenta = ""
                                         errorPassEliminar = null
@@ -502,7 +519,6 @@ class MainActivity : AppCompatActivity() {
                                 ) {
                                     opcionesMenu.forEach { opcion ->
                                         val seleccionada = state.seccionActual == opcion
-                                        val esProtegidaSinSesion = vm.esVistaProtegida(opcion) && !estaLogueado
                                         val colorContenido = if (seleccionada) Color.White else Color(0xFFE2E8F0)
 
                                         NavigationDrawerItem(
@@ -518,34 +534,18 @@ class MainActivity : AppCompatActivity() {
                                                 }
                                             },
                                             label = {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = opcion,
-                                                        fontFamily = FontFamily.SansSerif,
-                                                        fontSize = 17.sp,
-                                                        lineHeight = 22.sp,
-                                                        fontWeight = if (seleccionada) FontWeight.Bold else FontWeight.Medium,
-                                                        color = colorContenido
-                                                    )
-                                                    if (esProtegidaSinSesion) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Lock,
-                                                            contentDescription = "Requiere sesión",
-                                                            tint = TechAmberWarn,
-                                                            modifier = Modifier.size(17.dp)
-                                                        )
-                                                    }
-                                                }
+                                                Text(
+                                                    text = opcion,
+                                                    fontFamily = FontFamily.SansSerif,
+                                                    fontSize = 17.sp,
+                                                    lineHeight = 22.sp,
+                                                    fontWeight = if (seleccionada) FontWeight.Bold else FontWeight.Medium,
+                                                    color = colorContenido
+                                                )
                                             },
                                             selected = seleccionada,
                                             onClick = {
-                                                if (opcion != state.seccionActual || esProtegidaSinSesion) {
-                                                    vm.navegarA(opcion)
-                                                }
+                                                vm.navegarA(opcion)
                                                 scope.launch { drawerState.close() }
                                             },
                                             colors = NavigationDrawerItemDefaults.colors(
@@ -611,6 +611,7 @@ class MainActivity : AppCompatActivity() {
                                             },
                                             selected = false,
                                             onClick = {
+                                                vm.limpiarAvisoRuta()
                                                 passEliminarCuenta = ""
                                                 errorPassEliminar = null
                                                 errorGeneralEliminar = ""
@@ -1771,31 +1772,33 @@ fun VistaInicio(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        if (correoUsuario != null) {
+            Spacer(modifier = Modifier.height(22.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Button(
-                onClick = { onNavegar("Salarios") },
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Planilla", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-            OutlinedButton(
-                onClick = { onNavegar("Contactos") },
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.5.dp, TechCyanAccent),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-            ) {
-                Text("Contáctanos", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+                Button(
+                    onClick = { onNavegar("Salarios") },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                ) {
+                    Text("Planilla", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                OutlinedButton(
+                    onClick = { onNavegar("Contactos") },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.5.dp, TechCyanAccent),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                ) {
+                    Text("Contáctanos", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+                }
             }
         }
     }
@@ -2989,7 +2992,15 @@ fun VistaEditarPerfil(
 
     if (mostrarModalEliminar) {
         AlertDialog(
-            onDismissRequest = { if (!eliminando) mostrarModalEliminar = false },
+            onDismissRequest = {
+                if (!eliminando) {
+                    vm.limpiarAvisoRuta()
+                    mostrarModalEliminar = false
+                    passEliminar = ""
+                    errorPassEliminar = null
+                    errorGeneralEliminar = ""
+                }
+            },
             containerColor = TechSurfaceDark,
             titleContentColor = Color.White,
             textContentColor = TechTextLight,
@@ -3030,11 +3041,18 @@ fun VistaEditarPerfil(
             confirmButton = {
                 Button(
                     onClick = {
+                        vm.limpiarAvisoRuta()
                         vm.eliminarCuentaConConfirmacion(
                             passwordActual = passEliminar,
                             onErrorPassword = { errorPassEliminar = it },
                             onEstadoCarga = { eliminando = it },
-                            onErrorGeneral = { errorGeneralEliminar = it }
+                            onErrorGeneral = { errorGeneralEliminar = it },
+                            onEliminacionCompletada = {
+                                mostrarModalEliminar = false
+                                passEliminar = ""
+                                errorPassEliminar = null
+                                errorGeneralEliminar = ""
+                            }
                         )
                     },
                     enabled = !eliminando,
@@ -3051,6 +3069,7 @@ fun VistaEditarPerfil(
             dismissButton = {
                 TextButton(
                     onClick = {
+                        vm.limpiarAvisoRuta()
                         mostrarModalEliminar = false
                         passEliminar = ""
                         errorPassEliminar = null
@@ -3300,6 +3319,7 @@ fun VistaEditarPerfil(
 
         OutlinedButton(
             onClick = {
+                vm.limpiarAvisoRuta()
                 passEliminar = ""
                 errorPassEliminar = null
                 errorGeneralEliminar = ""
