@@ -43,6 +43,32 @@ data class RegistroContactoItem(
     val mensaje: String = ""
 )
 
+data class RegistroCotizacionItem(
+    val id: String = "",
+    val uid: String = "",
+    val cliente: String = "",
+    val correo: String = "",
+    val tipoSolucion: String = "",
+    val alcance: String = "",
+    val modulos: String = "",
+    val totalPen: Double = 0.0,
+    val totalUsd: Double = 0.0,
+    val semanas: Int = 4,
+    val estado: String = "En evaluación",
+    val sincronizado: Boolean = true
+)
+
+data class RegistroTicketItem(
+    val id: String = "",
+    val uid: String = "",
+    val asunto: String = "",
+    val categoria: String = "",
+    val prioridad: String = "",
+    val descripcion: String = "",
+    val estado: String = "Abierto",
+    val sincronizado: Boolean = true
+)
+
 class TechCorpRepository(
     context: Context? = null,
     private val auth: FirebaseAuth = Firebase.auth,
@@ -481,6 +507,84 @@ class TechCorpRepository(
             }
     }
 
+    fun eliminarCuentaUsuario(
+        passwordActual: String,
+        onExito: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val passLimpia = passwordActual.trim()
+        if (passLimpia.isEmpty()) {
+            onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Ingresa tu contraseña actual para confirmar"))
+            return
+        }
+
+        val user = auth.currentUser
+        val emailActivo = user?.email ?: obtenerCorreoActivo().orEmpty()
+        val uidActivo = user?.uid ?: obtenerUidActivo()
+
+        val limpiarLocalYFinalizar: () -> Unit = {
+            if (uidActivo.isNotBlank()) {
+                localDb?.eliminarUsuarioOfflinePorUid(uidActivo)
+            }
+            if (emailActivo.isNotBlank()) {
+                localDb?.eliminarUsuarioOfflinePorCorreo(emailActivo)
+            }
+            auth.signOut()
+            limpiarSesionLocalActiva()
+            onExito()
+        }
+
+        if (user == null) {
+            val local = if (emailActivo.isNotBlank()) {
+                localDb?.obtenerUsuarioOfflinePorCorreo(emailActivo)
+            } else {
+                localDb?.obtenerUsuarioOfflinePorUid(uidActivo)
+            }
+            if (local != null && local.passwordHash == hashPassword(passLimpia)) {
+                if (uidActivo.isNotBlank() && !uidActivo.startsWith("offline_")) {
+                    db.collection("usuarios").document(uidActivo).delete()
+                }
+                limpiarLocalYFinalizar()
+            } else {
+                onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Contraseña actual incorrecta"))
+            }
+            return
+        }
+
+        val correoAuth = user.email
+        if (correoAuth.isNullOrBlank()) {
+            onError(ApiErrorMapper.mensajePorCodigoHttp(400, "No se pudo verificar el correo de la cuenta"))
+            return
+        }
+
+        val credential = EmailAuthProvider.getCredential(correoAuth, passLimpia)
+        user.reauthenticate(credential)
+            .addOnSuccessListener {
+                val uid = user.uid
+                val borrarAuth: () -> Unit = {
+                    user.delete()
+                        .addOnSuccessListener { limpiarLocalYFinalizar() }
+                        .addOnFailureListener { e ->
+                            onError(formatearErrorFirebase(e, 400, "Eliminar cuenta en autenticación"))
+                        }
+                }
+                db.collection("usuarios").document(uid).delete()
+                    .addOnCompleteListener { borrarAuth() }
+            }
+            .addOnFailureListener { e ->
+                if (esErrorDeRed(e)) {
+                    val local = localDb?.obtenerUsuarioOfflinePorCorreo(correoAuth)
+                    if (local != null && local.passwordHash == hashPassword(passLimpia)) {
+                        limpiarLocalYFinalizar()
+                    } else {
+                        onError("Sin conexión: verifica tu contraseña actual guardada en este equipo.")
+                    }
+                } else {
+                    onError(formatearErrorFirebase(e, 401, "Verificación de contraseña para eliminar cuenta"))
+                }
+            }
+    }
+
     // ==================== CRUD CONTACTOS / COMENTARIOS (OFFLINE-FIRST + FIRESTORE) ====================
 
     fun obtenerContactosLocales(): List<RegistroContactoItem> {
@@ -794,32 +898,35 @@ class TechCorpRepository(
 
     fun sincronizarTodoOffline() {
         sincronizarSalariosPendientes()
-        val dbLocal = localDb ?: return
-        val contactosPendientes = try {
-            dbLocal.obtenerContactosPendientesSync()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        contactosPendientes.forEach { rec ->
-            if (rec.eliminado) {
-                db.collection("contactos").document(rec.id).delete()
-                    .addOnSuccessListener { dbLocal.eliminarContactoFisicoLocal(rec.id) }
-            } else {
-                val payload = hashMapOf(
-                    "id" to rec.id,
-                    "uid" to rec.uid,
-                    "nombre" to rec.nombre,
-                    "correo" to rec.correo,
-                    "telefono" to rec.telefono,
-                    "servicio" to rec.servicio,
-                    "mensaje" to rec.mensaje,
-                    "estado" to rec.estado,
-                    "fecha" to Timestamp.now()
-                )
-                db.collection("contactos").document(rec.id).set(payload)
-                    .addOnSuccessListener { dbLocal.marcarContactoSincronizado(rec.id) }
+        val dbLocal = localDb
+        if (dbLocal != null) {
+            val contactosPendientes = try {
+                dbLocal.obtenerContactosPendientesSync()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            contactosPendientes.forEach { rec ->
+                if (rec.eliminado) {
+                    db.collection("contactos").document(rec.id).delete()
+                        .addOnSuccessListener { dbLocal.eliminarContactoFisicoLocal(rec.id) }
+                } else {
+                    val payload = hashMapOf(
+                        "id" to rec.id,
+                        "uid" to rec.uid,
+                        "nombre" to rec.nombre,
+                        "correo" to rec.correo,
+                        "telefono" to rec.telefono,
+                        "servicio" to rec.servicio,
+                        "mensaje" to rec.mensaje,
+                        "estado" to rec.estado,
+                        "fecha" to Timestamp.now()
+                    )
+                    db.collection("contactos").document(rec.id).set(payload)
+                        .addOnSuccessListener { dbLocal.marcarContactoSincronizado(rec.id) }
+                }
             }
         }
+        sincronizarCotizacionesYTicketsOffline()
     }
 
     fun observarUltimosSalarios(
@@ -879,5 +986,208 @@ class TechCorpRepository(
                 }
                 onCambio(combinados)
             }
+    }
+
+    // ==================== COTIZACIONES OFFLINE-FIRST ====================
+
+    fun obtenerCotizacionesLocales(): List<RegistroCotizacionItem> {
+        return try { localDb?.obtenerCotizacionesLocales() ?: emptyList() } catch (_: Exception) { emptyList() }
+    }
+
+    fun registrarCotizacion(
+        cliente: String,
+        correo: String,
+        tipoSolucion: String,
+        alcance: String,
+        modulos: String,
+        totalPen: Double,
+        totalUsd: Double,
+        semanas: Int,
+        onGuardadoLocal: (List<RegistroCotizacionItem>) -> Unit,
+        onSincronizadoNube: (List<RegistroCotizacionItem>) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uidActual = obtenerUidActivo().ifBlank { "invitado" }
+        val idUnico = UUID.randomUUID().toString()
+        val item = RegistroCotizacionItem(
+            id = idUnico,
+            uid = uidActual,
+            cliente = cliente,
+            correo = correo,
+            tipoSolucion = tipoSolucion,
+            alcance = alcance,
+            modulos = modulos,
+            totalPen = totalPen,
+            totalUsd = totalUsd,
+            semanas = semanas,
+            estado = "En evaluación",
+            sincronizado = false
+        )
+        localDb?.guardarOActualizarCotizacion(item, sincronizado = false)
+        onGuardadoLocal(obtenerCotizacionesLocales())
+
+        val payload = hashMapOf(
+            "id" to idUnico,
+            "uid" to uidActual,
+            "cliente" to cliente,
+            "correo" to correo,
+            "tipoSolucion" to tipoSolucion,
+            "alcance" to alcance,
+            "modulos" to modulos,
+            "totalPen" to totalPen,
+            "totalUsd" to totalUsd,
+            "semanas" to semanas,
+            "estado" to "En evaluación",
+            "fecha" to Timestamp.now()
+        )
+        db.collection("cotizaciones").document(idUnico)
+            .set(payload)
+            .addOnSuccessListener {
+                localDb?.marcarCotizacionSincronizada(idUnico)
+                onSincronizadoNube(obtenerCotizacionesLocales())
+            }
+            .addOnFailureListener { e ->
+                if (localDb == null) onError(formatearErrorFirebase(e, 503, "Guardar cotización"))
+            }
+    }
+
+    fun observarCotizacionesRecientes(onCambio: (List<RegistroCotizacionItem>) -> Unit): ListenerRegistration {
+        val locales = obtenerCotizacionesLocales()
+        if (locales.isNotEmpty()) onCambio(locales)
+
+        return db.collection("cotizaciones")
+            .orderBy("fecha", Query.Direction.DESCENDING)
+            .limit(12)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                snapshot.documents.forEach { doc ->
+                    val item = RegistroCotizacionItem(
+                        id = doc.id,
+                        uid = doc.getString("uid") ?: "",
+                        cliente = doc.getString("cliente") ?: "Cliente",
+                        correo = doc.getString("correo") ?: "",
+                        tipoSolucion = doc.getString("tipoSolucion") ?: "Web Corporativa",
+                        alcance = doc.getString("alcance") ?: "Profesional",
+                        modulos = doc.getString("modulos") ?: "",
+                        totalPen = doc.getDouble("totalPen") ?: 0.0,
+                        totalUsd = doc.getDouble("totalUsd") ?: 0.0,
+                        semanas = (doc.getLong("semanas") ?: 4L).toInt(),
+                        estado = doc.getString("estado") ?: "En evaluación",
+                        sincronizado = true
+                    )
+                    localDb?.guardarOActualizarCotizacion(item, sincronizado = true)
+                }
+                onCambio(obtenerCotizacionesLocales())
+            }
+    }
+
+    // ==================== TICKETS SOPORTE OFFLINE-FIRST ====================
+
+    fun obtenerTicketsLocales(): List<RegistroTicketItem> {
+        val uidActual = obtenerUidActivo()
+        return try { localDb?.obtenerTicketsLocales(uidActual) ?: emptyList() } catch (_: Exception) { emptyList() }
+    }
+
+    fun registrarTicketSoporte(
+        asunto: String,
+        categoria: String,
+        prioridad: String,
+        descripcion: String,
+        onGuardadoLocal: (List<RegistroTicketItem>) -> Unit,
+        onSincronizadoNube: (List<RegistroTicketItem>) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uidActual = obtenerUidActivo()
+        if (uidActual.isBlank()) {
+            onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Inicia sesión para crear un ticket"))
+            return
+        }
+        val idUnico = UUID.randomUUID().toString()
+        val item = RegistroTicketItem(
+            id = idUnico,
+            uid = uidActual,
+            asunto = asunto,
+            categoria = categoria,
+            prioridad = prioridad,
+            descripcion = descripcion,
+            estado = "Abierto",
+            sincronizado = false
+        )
+        localDb?.guardarOActualizarTicket(item, sincronizado = false)
+        onGuardadoLocal(obtenerTicketsLocales())
+
+        val payload = hashMapOf(
+            "id" to idUnico,
+            "uid" to uidActual,
+            "asunto" to asunto,
+            "categoria" to categoria,
+            "prioridad" to prioridad,
+            "descripcion" to descripcion,
+            "estado" to "Abierto",
+            "fecha" to Timestamp.now()
+        )
+        db.collection("tickets").document(idUnico)
+            .set(payload)
+            .addOnSuccessListener {
+                localDb?.marcarTicketSincronizado(idUnico)
+                onSincronizadoNube(obtenerTicketsLocales())
+            }
+            .addOnFailureListener { e ->
+                if (localDb == null) onError(formatearErrorFirebase(e, 503, "Crear ticket"))
+            }
+    }
+
+    fun observarTicketsPropios(onCambio: (List<RegistroTicketItem>) -> Unit): ListenerRegistration {
+        val locales = obtenerTicketsLocales()
+        if (locales.isNotEmpty()) onCambio(locales)
+        val uidActual = obtenerUidActivo()
+
+        return db.collection("tickets")
+            .whereEqualTo("uid", uidActual)
+            .limit(15)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                snapshot.documents.forEach { doc ->
+                    val item = RegistroTicketItem(
+                        id = doc.id,
+                        uid = doc.getString("uid") ?: uidActual,
+                        asunto = doc.getString("asunto") ?: "Ticket",
+                        categoria = doc.getString("categoria") ?: "Bug",
+                        prioridad = doc.getString("prioridad") ?: "Media",
+                        descripcion = doc.getString("descripcion") ?: "",
+                        estado = doc.getString("estado") ?: "Abierto",
+                        sincronizado = true
+                    )
+                    localDb?.guardarOActualizarTicket(item, sincronizado = true)
+                }
+                onCambio(obtenerTicketsLocales())
+            }
+    }
+
+    fun sincronizarCotizacionesYTicketsOffline() {
+        val dbLocal = localDb ?: return
+        try {
+            dbLocal.obtenerCotizacionesPendientesSync().forEach { item ->
+                val payload = hashMapOf(
+                    "id" to item.id, "uid" to item.uid, "cliente" to item.cliente, "correo" to item.correo,
+                    "tipoSolucion" to item.tipoSolucion, "alcance" to item.alcance, "modulos" to item.modulos,
+                    "totalPen" to item.totalPen, "totalUsd" to item.totalUsd, "semanas" to item.semanas,
+                    "estado" to item.estado, "fecha" to Timestamp.now()
+                )
+                db.collection("cotizaciones").document(item.id).set(payload)
+                    .addOnSuccessListener { dbLocal.marcarCotizacionSincronizada(item.id) }
+            }
+            dbLocal.obtenerTicketsPendientesSync().forEach { item ->
+                val payload = hashMapOf(
+                    "id" to item.id, "uid" to item.uid, "asunto" to item.asunto,
+                    "categoria" to item.categoria, "prioridad" to item.prioridad,
+                    "descripcion" to item.descripcion, "estado" to item.estado,
+                    "fecha" to Timestamp.now()
+                )
+                db.collection("tickets").document(item.id).set(payload)
+                    .addOnSuccessListener { dbLocal.marcarTicketSincronizado(item.id) }
+            }
+        } catch (_: Exception) {
+        }
     }
 }

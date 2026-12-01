@@ -7,9 +7,13 @@ import android.view.ViewGroup
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
 import com.example.techcorpapp.ui.theme.TechCorpAppTheme
+import com.example.techcorpapp.ui.viewmodel.TechCorpViewModel
 
 class NosotrosFragment : Fragment() {
+    private val vm: TechCorpViewModel by activityViewModels()
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -18,7 +22,7 @@ class NosotrosFragment : Fragment() {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
             TechCorpAppTheme {
-                VistaNosotros()
+                VistaNosotros(onNavegar = { vm.navegarA(it) })
             }
         }
     }

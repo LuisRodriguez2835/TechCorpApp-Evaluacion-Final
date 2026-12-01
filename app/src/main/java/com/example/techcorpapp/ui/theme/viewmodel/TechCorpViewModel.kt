@@ -7,7 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.techcorpapp.data.PerfilUsuarioData
 import com.example.techcorpapp.data.RegistroContactoItem
+import com.example.techcorpapp.data.RegistroCotizacionItem
 import com.example.techcorpapp.data.RegistroSalarioItem
+import com.example.techcorpapp.data.RegistroTicketItem
 import com.example.techcorpapp.data.TechCorpRepository
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.ListenerRegistration
@@ -27,15 +29,19 @@ data class TechCorpUiState(
     val historialSalarios: List<RegistroSalarioItem> = emptyList(),
     val historialContactos: List<RegistroContactoItem> = emptyList(),
     val tasaUsdPorPen: Double? = null,
-    val estadoApiRest: String = ""
+    val estadoApiRest: String = "",
+    val historialCotizaciones: List<RegistroCotizacionItem> = emptyList(),
+    val historialTickets: List<RegistroTicketItem> = emptyList()
 )
 
 class TechCorpViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.applicationContext.getSharedPreferences("techcorp_prefs", Context.MODE_PRIVATE)
     private val repository = TechCorpRepository(context = application.applicationContext)
-    private val vistasProtegidas = setOf("Salarios", "Contactos", "Editar Perfil")
-    private val seccionesValidas = setOf("Inicio", "Nosotros", "Contactos", "Login", "Salarios", "Editar Perfil")
+    private val vistasProtegidas = setOf("Salarios", "Contactos", "Editar Perfil", "Soporte")
+    private val seccionesValidas = setOf(
+        "Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Login", "Salarios", "Soporte", "Editar Perfil"
+    )
 
     private val usuarioInicial = repository.obtenerUsuarioActual()
     private val sesionActivaInicial = repository.tieneSesionLocalActiva()
@@ -80,13 +86,17 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             seccionActual = seccionPersistidaInicial(),
             sesionIniciada = sesionActivaInicial,
             historialSalarios = repository.obtenerSalariosLocales(),
-            historialContactos = repository.obtenerContactosLocales()
+            historialContactos = repository.obtenerContactosLocales(),
+            historialCotizaciones = repository.obtenerCotizacionesLocales(),
+            historialTickets = repository.obtenerTicketsLocales()
         )
     )
     val uiState: StateFlow<TechCorpUiState> = _uiState.asStateFlow()
 
     private var salariosListener: ListenerRegistration? = null
     private var contactosListener: ListenerRegistration? = null
+    private var cotizacionesListener: ListenerRegistration? = null
+    private var ticketsListener: ListenerRegistration? = null
 
     init {
         guardarSeccionPersistida(_uiState.value.seccionActual)
@@ -113,6 +123,16 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(historialContactos = lista) }
                 }
             }
+            cotizacionesListener = repository.observarCotizacionesRecientes { lista ->
+                if (lista.isNotEmpty()) {
+                    _uiState.update { it.copy(historialCotizaciones = lista) }
+                }
+            }
+            ticketsListener = repository.observarTicketsPropios { lista ->
+                if (lista.isNotEmpty()) {
+                    _uiState.update { it.copy(historialTickets = lista) }
+                }
+            }
         } catch (_: Exception) {
         }
     }
@@ -122,6 +142,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         salariosListener = null
         contactosListener?.remove()
         contactosListener = null
+        cotizacionesListener?.remove()
+        cotizacionesListener = null
+        ticketsListener?.remove()
+        ticketsListener = null
     }
 
     fun sincronizarSalariosOffline(onAviso: (String) -> Unit = {}) {
@@ -130,7 +154,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     historialSalarios = actualizados,
-                    historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos }
+                    historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos },
+                    historialCotizaciones = repository.obtenerCotizacionesLocales().ifEmpty { it.historialCotizaciones },
+                    historialTickets = repository.obtenerTicketsLocales().ifEmpty { it.historialTickets }
                 )
             }
             if (cantidad > 0) {
@@ -180,6 +206,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        if (estaAutenticado) {
+            repository.sincronizarTodoOffline()
+        }
+
         guardarSeccionPersistida(seccion)
         _uiState.update {
             it.copy(
@@ -210,9 +240,53 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                 avisoRutaProtegida = "",
                 mensajeBienvenida = "",
                 historialSalarios = repository.obtenerSalariosLocales(),
-                historialContactos = repository.obtenerContactosLocales()
+                historialContactos = repository.obtenerContactosLocales(),
+                historialCotizaciones = repository.obtenerCotizacionesLocales(),
+                historialTickets = emptyList()
             )
         }
+    }
+
+    fun eliminarCuentaConConfirmacion(
+        passwordActual: String,
+        onErrorPassword: (String?) -> Unit,
+        onEstadoCarga: (Boolean) -> Unit,
+        onErrorGeneral: (String) -> Unit
+    ) {
+        if (passwordActual.trim().isEmpty()) {
+            onErrorPassword("Ingresa tu contraseña actual para confirmar la eliminación.")
+            return
+        }
+        onErrorPassword(null)
+        onErrorGeneral("")
+        onEstadoCarga(true)
+
+        repository.eliminarCuentaUsuario(
+            passwordActual = passwordActual,
+            onExito = {
+                onEstadoCarga(false)
+                detenerListenersAutenticados()
+                guardarSeccionPersistida("Login")
+                _uiState.update {
+                    it.copy(
+                        usuarioActual = null,
+                        perfilUsuario = null,
+                        sesionIniciada = false,
+                        seccionActual = "Login",
+                        avisoRutaProtegida = "Cuenta eliminada. Inicia sesión o regístrate nuevamente.",
+                        mensajeBienvenida = "",
+                        historialSalarios = repository.obtenerSalariosLocales(),
+                        historialContactos = repository.obtenerContactosLocales(),
+                        historialCotizaciones = repository.obtenerCotizacionesLocales(),
+                        historialTickets = emptyList()
+                    )
+                }
+            },
+            onError = { err ->
+                onEstadoCarga(false)
+                onErrorGeneral(err)
+            }
+        )
     }
 
     fun recuperarPassword(
@@ -336,7 +410,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                     avisoRutaProtegida = "",
                     mensajeBienvenida = "Bienvenido ${perfil.usuario}",
                     historialSalarios = repository.obtenerSalariosLocales().ifEmpty { it.historialSalarios },
-                    historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos }
+                    historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos },
+                    historialCotizaciones = repository.obtenerCotizacionesLocales().ifEmpty { it.historialCotizaciones },
+                    historialTickets = repository.obtenerTicketsLocales().ifEmpty { it.historialTickets }
                 )
             }
         }
@@ -703,6 +779,94 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             onError = { err ->
                 onEstadoCarga(false)
                 onResultado("$boleta\n($err)")
+            }
+        )
+    }
+
+    fun guardarCotizacion(
+        cliente: String,
+        correo: String,
+        tipoSolucion: String,
+        alcance: String,
+        modulosSeleccionados: Set<String>,
+        totalPen: Double,
+        totalUsd: Double,
+        semanas: Int,
+        onErrorCampos: (errCliente: String?, errCorreo: String?) -> Unit,
+        onEstadoCarga: (Boolean) -> Unit,
+        onResultado: (exito: Boolean, msg: String) -> Unit
+    ) {
+        val cliLimpio = cliente.trim()
+        val mailLimpio = correo.trim()
+        val errCli = if (cliLimpio.length < 3) "Ingresa tu nombre o empresa (mín. 3 caracteres)." else null
+        val errMail = if (!Patterns.EMAIL_ADDRESS.matcher(mailLimpio).matches()) "Ingresa un correo válido." else null
+        onErrorCampos(errCli, errMail)
+        if (errCli != null || errMail != null) return
+
+        onEstadoCarga(true)
+        val modulosStr = if (modulosSeleccionados.isEmpty()) "Base estándar" else modulosSeleccionados.joinToString(" • ")
+        repository.registrarCotizacion(
+            cliente = cliLimpio,
+            correo = mailLimpio,
+            tipoSolucion = tipoSolucion,
+            alcance = alcance,
+            modulos = modulosStr,
+            totalPen = totalPen,
+            totalUsd = totalUsd,
+            semanas = semanas,
+            onGuardadoLocal = { lista ->
+                _uiState.update { it.copy(historialCotizaciones = lista) }
+                onEstadoCarga(false)
+                onResultado(true, "Cotización registrada para $cliLimpio (SQLite + Cloud Firestore).")
+            },
+            onSincronizadoNube = { lista ->
+                _uiState.update { it.copy(historialCotizaciones = lista) }
+            },
+            onError = { err ->
+                onEstadoCarga(false)
+                onResultado(false, err)
+            }
+        )
+    }
+
+    fun crearTicketSoporte(
+        asunto: String,
+        categoria: String,
+        prioridad: String,
+        descripcion: String,
+        onErrorCampos: (errAsunto: String?, errDesc: String?) -> Unit,
+        onEstadoCarga: (Boolean) -> Unit,
+        onResultado: (exito: Boolean, msg: String) -> Unit
+    ) {
+        val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
+        if (!estaAutenticado) {
+            navegarA("Soporte")
+            return
+        }
+        val asuLimpio = asunto.trim()
+        val descLimpia = descripcion.trim()
+        val errAsu = if (asuLimpio.length < 5) "Ingresa un asunto claro (mín. 5 caracteres)." else null
+        val errDesc = if (descLimpia.length < 15) "Describe el incidente o solicitud (mín. 15 caracteres)." else null
+        onErrorCampos(errAsu, errDesc)
+        if (errAsu != null || errDesc != null) return
+
+        onEstadoCarga(true)
+        repository.registrarTicketSoporte(
+            asunto = asuLimpio,
+            categoria = categoria,
+            prioridad = prioridad,
+            descripcion = descLimpia,
+            onGuardadoLocal = { lista ->
+                _uiState.update { it.copy(historialTickets = lista) }
+                onEstadoCarga(false)
+                onResultado(true, "Ticket #$prioridad creado y en cola de sincronización.")
+            },
+            onSincronizadoNube = { lista ->
+                _uiState.update { it.copy(historialTickets = lista) }
+            },
+            onError = { err ->
+                onEstadoCarga(false)
+                onResultado(false, err)
             }
         )
     }

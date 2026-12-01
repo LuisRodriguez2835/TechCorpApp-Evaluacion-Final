@@ -34,10 +34,12 @@ class TechCorpLocalDbHelper(context: Context) :
 
     companion object {
         private const val DB_NAME = "techcorp_local.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_SALARIOS = "salarios_local"
         private const val TABLE_USUARIOS = "usuarios_local"
         private const val TABLE_CONTACTOS = "contactos_local"
+        private const val TABLE_COTIZACIONES = "cotizaciones_local"
+        private const val TABLE_TICKETS = "tickets_local"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -89,12 +91,48 @@ class TechCorpLocalDbHelper(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_COTIZACIONES (
+                id TEXT PRIMARY KEY,
+                uid TEXT NOT NULL,
+                cliente TEXT NOT NULL,
+                correo TEXT NOT NULL,
+                tipo_solucion TEXT NOT NULL,
+                alcance TEXT NOT NULL,
+                modulos TEXT NOT NULL,
+                total_pen REAL NOT NULL,
+                total_usd REAL NOT NULL,
+                semanas INTEGER NOT NULL,
+                estado TEXT NOT NULL,
+                sincronizado INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_TICKETS (
+                id TEXT PRIMARY KEY,
+                uid TEXT NOT NULL,
+                asunto TEXT NOT NULL,
+                categoria TEXT NOT NULL,
+                prioridad TEXT NOT NULL,
+                descripcion TEXT NOT NULL,
+                estado TEXT NOT NULL,
+                sincronizado INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         db.execSQL("DROP TABLE IF EXISTS $TABLE_SALARIOS")
         db.execSQL("DROP TABLE IF EXISTS $TABLE_USUARIOS")
         db.execSQL("DROP TABLE IF EXISTS $TABLE_CONTACTOS")
+        db.execSQL("DROP TABLE IF EXISTS $TABLE_COTIZACIONES")
+        db.execSQL("DROP TABLE IF EXISTS $TABLE_TICKETS")
         onCreate(db)
     }
 
@@ -120,12 +158,7 @@ class TechCorpLocalDbHelper(context: Context) :
             put("eliminado", 0)
             put("updated_at", System.currentTimeMillis())
         }
-        db.insertWithOnConflict(
-            TABLE_SALARIOS,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
+        db.insertWithOnConflict(TABLE_SALARIOS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun obtenerSalariosActivos(): List<RegistroSalarioItem> {
@@ -171,8 +204,7 @@ class TechCorpLocalDbHelper(context: Context) :
                     salarioNeto = cursor.getDouble(5),
                     sincronizado = false
                 )
-                val esEliminado = cursor.getInt(6) == 1
-                lista.add(item to esEliminado)
+                lista.add(item to (cursor.getInt(6) == 1))
             }
         }
         return lista
@@ -180,10 +212,7 @@ class TechCorpLocalDbHelper(context: Context) :
 
     fun estaPendienteEliminacion(id: String): Boolean {
         val db = readableDatabase
-        db.rawQuery(
-            "SELECT eliminado FROM $TABLE_SALARIOS WHERE id = ?",
-            arrayOf(id)
-        ).use { cursor ->
+        db.rawQuery("SELECT eliminado FROM $TABLE_SALARIOS WHERE id = ?", arrayOf(id)).use { cursor ->
             return cursor.moveToFirst() && cursor.getInt(0) == 1
         }
     }
@@ -204,8 +233,7 @@ class TechCorpLocalDbHelper(context: Context) :
     }
 
     fun eliminarFisico(id: String) {
-        val db = writableDatabase
-        db.delete(TABLE_SALARIOS, "id = ?", arrayOf(id))
+        writableDatabase.delete(TABLE_SALARIOS, "id = ?", arrayOf(id))
     }
 
     // ==================== USUARIOS / PERFIL OFFLINE ====================
@@ -230,12 +258,7 @@ class TechCorpLocalDbHelper(context: Context) :
             put("sincronizado", if (sincronizado) 1 else 0)
             put("updated_at", System.currentTimeMillis())
         }
-        db.insertWithOnConflict(
-            TABLE_USUARIOS,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
+        db.insertWithOnConflict(TABLE_USUARIOS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun obtenerUsuarioOfflinePorCorreo(correo: String): UsuarioOfflineRecord? {
@@ -283,40 +306,23 @@ class TechCorpLocalDbHelper(context: Context) :
         return null
     }
 
-    fun obtenerUsuariosPendientesSync(): List<UsuarioOfflineRecord> {
-        val lista = mutableListOf<UsuarioOfflineRecord>()
-        val db = readableDatabase
-        db.rawQuery(
-            "SELECT uid, nombre, usuario, correo, password_hash, foto_base64, sincronizado " +
-                    "FROM $TABLE_USUARIOS WHERE sincronizado = 0",
-            null
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                lista.add(
-                    UsuarioOfflineRecord(
-                        uid = cursor.getString(0),
-                        nombre = cursor.getString(1),
-                        usuario = cursor.getString(2),
-                        correo = cursor.getString(3),
-                        passwordHash = cursor.getString(4),
-                        fotoBase64 = cursor.getString(5),
-                        sincronizado = false
-                    )
-                )
-            }
-        }
-        return lista
-    }
-
     fun marcarUsuarioSincronizado(correo: String, nuevoUid: String? = null) {
         val db = writableDatabase
         val values = ContentValues().apply {
             put("sincronizado", 1)
-            if (!nuevoUid.isNullOrBlank()) {
-                put("uid", nuevoUid)
-            }
+            if (!nuevoUid.isNullOrBlank()) put("uid", nuevoUid)
         }
         db.update(TABLE_USUARIOS, values, "correo = ?", arrayOf(correo.lowercase().trim()))
+    }
+
+    fun eliminarUsuarioOfflinePorCorreo(correo: String) {
+        if (correo.isBlank()) return
+        writableDatabase.delete(TABLE_USUARIOS, "correo = ?", arrayOf(correo.lowercase().trim()))
+    }
+
+    fun eliminarUsuarioOfflinePorUid(uid: String) {
+        if (uid.isBlank()) return
+        writableDatabase.delete(TABLE_USUARIOS, "uid = ?", arrayOf(uid))
     }
 
     // ==================== CONTACTOS OFFLINE ====================
@@ -347,12 +353,7 @@ class TechCorpLocalDbHelper(context: Context) :
             put("eliminado", if (eliminado) 1 else 0)
             put("updated_at", System.currentTimeMillis())
         }
-        db.insertWithOnConflict(
-            TABLE_CONTACTOS,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
+        db.insertWithOnConflict(TABLE_CONTACTOS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun obtenerContactosLocales(): List<RegistroContactoItem> {
@@ -409,22 +410,176 @@ class TechCorpLocalDbHelper(context: Context) :
     }
 
     fun marcarContactoSincronizado(id: String) {
-        val db = writableDatabase
         val values = ContentValues().apply { put("sincronizado", 1) }
-        db.update(TABLE_CONTACTOS, values, "id = ?", arrayOf(id))
+        writableDatabase.update(TABLE_CONTACTOS, values, "id = ?", arrayOf(id))
     }
 
     fun marcarContactoEliminadoLocal(id: String) {
-        val db = writableDatabase
         val values = ContentValues().apply {
             put("eliminado", 1)
             put("sincronizado", 0)
         }
-        db.update(TABLE_CONTACTOS, values, "id = ?", arrayOf(id))
+        writableDatabase.update(TABLE_CONTACTOS, values, "id = ?", arrayOf(id))
     }
 
     fun eliminarContactoFisicoLocal(id: String) {
-        val db = writableDatabase
-        db.delete(TABLE_CONTACTOS, "id = ?", arrayOf(id))
+        writableDatabase.delete(TABLE_CONTACTOS, "id = ?", arrayOf(id))
+    }
+
+    // ==================== COTIZACIONES OFFLINE ====================
+
+    fun guardarOActualizarCotizacion(item: RegistroCotizacionItem, sincronizado: Boolean) {
+        val values = ContentValues().apply {
+            put("id", item.id)
+            put("uid", item.uid)
+            put("cliente", item.cliente)
+            put("correo", item.correo)
+            put("tipo_solucion", item.tipoSolucion)
+            put("alcance", item.alcance)
+            put("modulos", item.modulos)
+            put("total_pen", item.totalPen)
+            put("total_usd", item.totalUsd)
+            put("semanas", item.semanas)
+            put("estado", item.estado)
+            put("sincronizado", if (sincronizado) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(TABLE_COTIZACIONES, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun obtenerCotizacionesLocales(): List<RegistroCotizacionItem> {
+        val lista = mutableListOf<RegistroCotizacionItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, uid, cliente, correo, tipo_solucion, alcance, modulos, total_pen, total_usd, semanas, estado, sincronizado " +
+                    "FROM $TABLE_COTIZACIONES ORDER BY updated_at DESC LIMIT 20",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                lista.add(
+                    RegistroCotizacionItem(
+                        id = c.getString(0),
+                        uid = c.getString(1),
+                        cliente = c.getString(2),
+                        correo = c.getString(3),
+                        tipoSolucion = c.getString(4),
+                        alcance = c.getString(5),
+                        modulos = c.getString(6),
+                        totalPen = c.getDouble(7),
+                        totalUsd = c.getDouble(8),
+                        semanas = c.getInt(9),
+                        estado = c.getString(10),
+                        sincronizado = c.getInt(11) == 1
+                    )
+                )
+            }
+        }
+        return lista
+    }
+
+    fun obtenerCotizacionesPendientesSync(): List<RegistroCotizacionItem> {
+        val lista = mutableListOf<RegistroCotizacionItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, uid, cliente, correo, tipo_solucion, alcance, modulos, total_pen, total_usd, semanas, estado, sincronizado " +
+                    "FROM $TABLE_COTIZACIONES WHERE sincronizado = 0",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                lista.add(
+                    RegistroCotizacionItem(
+                        id = c.getString(0),
+                        uid = c.getString(1),
+                        cliente = c.getString(2),
+                        correo = c.getString(3),
+                        tipoSolucion = c.getString(4),
+                        alcance = c.getString(5),
+                        modulos = c.getString(6),
+                        totalPen = c.getDouble(7),
+                        totalUsd = c.getDouble(8),
+                        semanas = c.getInt(9),
+                        estado = c.getString(10),
+                        sincronizado = false
+                    )
+                )
+            }
+        }
+        return lista
+    }
+
+    fun marcarCotizacionSincronizada(id: String) {
+        val values = ContentValues().apply { put("sincronizado", 1) }
+        writableDatabase.update(TABLE_COTIZACIONES, values, "id = ?", arrayOf(id))
+    }
+
+    // ==================== TICKETS SOPORTE OFFLINE ====================
+
+    fun guardarOActualizarTicket(item: RegistroTicketItem, sincronizado: Boolean) {
+        val values = ContentValues().apply {
+            put("id", item.id)
+            put("uid", item.uid)
+            put("asunto", item.asunto)
+            put("categoria", item.categoria)
+            put("prioridad", item.prioridad)
+            put("descripcion", item.descripcion)
+            put("estado", item.estado)
+            put("sincronizado", if (sincronizado) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(TABLE_TICKETS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun obtenerTicketsLocales(uidFiltro: String = ""): List<RegistroTicketItem> {
+        val lista = mutableListOf<RegistroTicketItem>()
+        val sql = if (uidFiltro.isNotBlank()) {
+            "SELECT id, uid, asunto, categoria, prioridad, descripcion, estado, sincronizado FROM $TABLE_TICKETS WHERE uid = ? ORDER BY updated_at DESC LIMIT 20"
+        } else {
+            "SELECT id, uid, asunto, categoria, prioridad, descripcion, estado, sincronizado FROM $TABLE_TICKETS ORDER BY updated_at DESC LIMIT 20"
+        }
+        val args = if (uidFiltro.isNotBlank()) arrayOf(uidFiltro) else null
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                lista.add(
+                    RegistroTicketItem(
+                        id = c.getString(0),
+                        uid = c.getString(1),
+                        asunto = c.getString(2),
+                        categoria = c.getString(3),
+                        prioridad = c.getString(4),
+                        descripcion = c.getString(5),
+                        estado = c.getString(6),
+                        sincronizado = c.getInt(7) == 1
+                    )
+                )
+            }
+        }
+        return lista
+    }
+
+    fun obtenerTicketsPendientesSync(): List<RegistroTicketItem> {
+        val lista = mutableListOf<RegistroTicketItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, uid, asunto, categoria, prioridad, descripcion, estado, sincronizado FROM $TABLE_TICKETS WHERE sincronizado = 0",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                lista.add(
+                    RegistroTicketItem(
+                        id = c.getString(0),
+                        uid = c.getString(1),
+                        asunto = c.getString(2),
+                        categoria = c.getString(3),
+                        prioridad = c.getString(4),
+                        descripcion = c.getString(5),
+                        estado = c.getString(6),
+                        sincronizado = false
+                    )
+                )
+            }
+        }
+        return lista
+    }
+
+    fun marcarTicketSincronizado(id: String) {
+        val values = ContentValues().apply { put("sincronizado", 1) }
+        writableDatabase.update(TABLE_TICKETS, values, "id = ?", arrayOf(id))
     }
 }
