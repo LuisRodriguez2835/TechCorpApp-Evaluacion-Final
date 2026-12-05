@@ -321,7 +321,16 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             },
             onError = { err ->
                 onEstadoCarga(false)
-                onResultado(false, err)
+                val msgFinal = if (err.contains("no existe", ignoreCase = true) ||
+                    err.contains("no encontrado", ignoreCase = true) ||
+                    err.contains("no registrada", ignoreCase = true) ||
+                    err.contains("datos", ignoreCase = true)
+                ) {
+                    err
+                } else {
+                    "No es posible restablecer la contraseña: no existen registros de cuenta asociados a $emailLimpio en TechCorpApp."
+                }
+                onResultado(false, msgFinal)
             }
         )
     }
@@ -388,7 +397,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             else -> null
         }
 
-        val errPass = validarPasswordSegura(passLimpio)
+        val errPass = if (modoRegistro) {
+            validarPasswordSegura(passLimpio)
+        } else {
+            if (passLimpio.isEmpty()) "La contraseña es obligatoria." else null
+        }
 
         val errConf = if (modoRegistro) {
             when {

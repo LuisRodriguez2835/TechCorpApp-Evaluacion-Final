@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import android.view.View
@@ -17,7 +18,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.scale
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
 import com.example.techcorpapp.data.PerfilUsuarioData
@@ -84,6 +87,7 @@ import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import kotlin.time.Duration.Companion.milliseconds
 
 internal val TechVoidBg = Color(0xFF070A13)
 internal val TechDark = Color(0xFF0B1120)
@@ -105,8 +109,8 @@ private const val WHATSAPP_NUMERO_FORMATO = "+51 987 654 321"
 private fun uriABase64Redimensionado(context: android.content.Context, uri: Uri): String? {
     return try {
         context.contentResolver.openInputStream(uri)?.use { stream ->
-            val original = BitmapFactory.decodeStream(stream) ?: return null
-            val redimensionado = Bitmap.createScaledBitmap(original, FOTO_PERFIL_PX, FOTO_PERFIL_PX, true)
+            val original: Bitmap = BitmapFactory.decodeStream(stream) ?: return null
+            val redimensionado = original.scale(FOTO_PERFIL_PX, FOTO_PERFIL_PX)
             val baos = ByteArrayOutputStream()
             redimensionado.compress(Bitmap.CompressFormat.JPEG, 75, baos)
             Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT)
@@ -154,7 +158,7 @@ class MainActivity : AppCompatActivity() {
 
                     LaunchedEffect(state.mensajeBienvenida) {
                         if (state.mensajeBienvenida.isNotEmpty()) {
-                            delay(1400L)
+                            delay(1400.milliseconds)
                             vm.limpiarMensajeBienvenida()
                         }
                     }
@@ -165,36 +169,42 @@ class MainActivity : AppCompatActivity() {
                             cargandoVista = false
                         } else {
                             cargandoVista = true
-                            delay(420L)
+                            delay(420.milliseconds)
                             cargandoVista = false
                         }
                     }
 
                     val estaLogueado = state.sesionIniciada || state.usuarioActual != null
-                    val opcionesMenu = if (estaLogueado) {
-                        listOf("Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Salarios", "Soporte", "Editar Perfil")
-                    } else {
-                        listOf("Inicio", "Nosotros", "Login")
+                    val opcionesMenu = remember(estaLogueado) {
+                        if (estaLogueado) {
+                            listOf("Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Salarios", "Soporte", "Editar Perfil")
+                        } else {
+                            listOf("Inicio", "Nosotros", "Login")
+                        }
                     }
 
-                    val iconosMenu = mapOf(
-                        "Inicio" to android.R.drawable.ic_menu_compass,
-                        "Nosotros" to android.R.drawable.ic_menu_info_details,
-                        "Portafolio" to android.R.drawable.ic_menu_gallery,
-                        "Cotizador" to android.R.drawable.ic_menu_manage,
-                        "Contactos" to android.R.drawable.ic_menu_send,
-                        "Login" to android.R.drawable.ic_lock_idle_lock,
-                        "Salarios" to android.R.drawable.ic_menu_agenda,
-                        "Soporte" to android.R.drawable.ic_menu_help,
-                        "Editar Perfil" to android.R.drawable.ic_menu_edit
-                    )
+                    val iconosMenu = remember {
+                        mapOf(
+                            "Inicio" to android.R.drawable.ic_menu_compass,
+                            "Nosotros" to android.R.drawable.ic_menu_info_details,
+                            "Portafolio" to android.R.drawable.ic_menu_gallery,
+                            "Cotizador" to android.R.drawable.ic_menu_manage,
+                            "Contactos" to android.R.drawable.ic_menu_send,
+                            "Login" to android.R.drawable.ic_lock_idle_lock,
+                            "Salarios" to android.R.drawable.ic_menu_agenda,
+                            "Soporte" to android.R.drawable.ic_menu_help,
+                            "Editar Perfil" to android.R.drawable.ic_menu_edit
+                        )
+                    }
 
                     val fotoPerfilBitmap = remember(state.perfilUsuario?.fotoBase64) {
                         base64AImageBitmap(state.perfilUsuario?.fotoBase64.orEmpty())
                     }
 
                     LaunchedEffect(state.seccionActual, containerMontado, estaLogueado) {
-                        if (containerMontado && !isFinishing && !isDestroyed && findViewById<View>(R.id.fragment_container_view) != null) {
+                        val actividadActiva = !isFinishing &&
+                                (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !isDestroyed)
+                        if (containerMontado && actividadActiva && findViewById<View>(R.id.fragment_container_view) != null) {
                             val seccionResuelta = when {
                                 state.seccionActual == "Login" && estaLogueado -> {
                                     vm.navegarA("Inicio")
@@ -1109,7 +1119,6 @@ private fun BannerTransformacionDigitalCanvas(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CarruselCasosTransformacion() {
     data class SlideTransformacion(
@@ -1119,26 +1128,28 @@ private fun CarruselCasosTransformacion() {
         val metrica: String
     )
 
-    val slides = listOf(
-        SlideTransformacion(
-            badge = "TRANSFORMACIÓN DIGITAL",
-            titulo = "Digitalización de Procesos Operativos",
-            resumen = "Reemplazamos registros manuales y hojas dispersas por flujos digitales conectados, trazables y en tiempo real.",
-            metrica = "-45% tiempo operativo"
-        ),
-        SlideTransformacion(
-            badge = "MODERNIZACIÓN CLOUD",
-            titulo = "Migración y Automatización Empresarial",
-            resumen = "Integramos sistemas heredados con servicios en la nube, APIs seguras y paneles de control para gerencia.",
-            metrica = "99.9% disponibilidad"
-        ),
-        SlideTransformacion(
-            badge = "MOVILIDAD CORPORATIVA",
-            titulo = "Operación en Campo con o sin Conexión",
-            resumen = "Equipos comerciales, técnicos y de supervisión gestionan información desde el móvil con sincronización confiable.",
-            metrica = "Soporte 24/7 en sedes"
+    val slides = remember {
+        listOf(
+            SlideTransformacion(
+                badge = "TRANSFORMACIÓN DIGITAL",
+                titulo = "Digitalización de Procesos Operativos",
+                resumen = "Reemplazamos registros manuales y hojas dispersas por flujos digitales conectados, trazables y en tiempo real.",
+                metrica = "-45% tiempo operativo"
+            ),
+            SlideTransformacion(
+                badge = "MODERNIZACIÓN CLOUD",
+                titulo = "Migración y Automatización Empresarial",
+                resumen = "Integramos sistemas heredados con servicios en la nube, APIs seguras y paneles de control para gerencia.",
+                metrica = "99.9% disponibilidad"
+            ),
+            SlideTransformacion(
+                badge = "MOVILIDAD CORPORATIVA",
+                titulo = "Operación en Campo con o sin Conexión",
+                resumen = "Equipos comerciales, técnicos y de supervisión gestionan información desde el móvil con sincronización confiable.",
+                metrica = "Soporte 24/7 en sedes"
+            )
         )
-    )
+    }
 
     val pagerState = rememberPagerState(pageCount = { slides.size })
 
@@ -1350,7 +1361,7 @@ private fun CardServicioBootstrap(
     var enfocado by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        delay((indice * 70L).coerceAtMost(350L))
+        delay((indice * 70L).coerceAtMost(350L).milliseconds)
         visible = true
     }
 
@@ -1674,7 +1685,7 @@ fun VistaInicio(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Chat,
+                                    imageVector = Icons.AutoMirrored.Outlined.Chat,
                                     contentDescription = "WhatsApp TechCorp",
                                     tint = TechSuccessGreen,
                                     modifier = Modifier.size(22.dp)
@@ -1703,7 +1714,7 @@ fun VistaInicio(
                             }
                         }
                         Icon(
-                            imageVector = Icons.Outlined.OpenInNew,
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = "Abrir chat",
                             tint = TechSuccessGreen,
                             modifier = Modifier.size(20.dp)
@@ -1807,23 +1818,27 @@ fun VistaInicio(
 @Composable
 fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
     val context = LocalContext.current
-    val ubicacionEmpresa = LatLng(-12.0665, -77.0485)
+    val ubicacionEmpresa = remember { LatLng(-12.0665, -77.0485) }
     val cameraPositionState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(ubicacionEmpresa, 15.5f)
     }
 
-    val valores = listOf(
-        Triple("Innovación", "Arquitecturas modernas en Kotlin, Cloud y IA.", Icons.Outlined.AutoAwesome),
-        Triple("Seguridad", "Cifrado, control de roles y trazabilidad total.", Icons.Outlined.Security),
-        Triple("Continuidad", "Operación offline-first sin pérdida de datos.", Icons.Outlined.CloudDone),
-        Triple("Agilidad", "Entregas iterativas con métricas verificables.", Icons.Outlined.Speed)
-    )
+    val valores = remember {
+        listOf(
+            Triple("Innovación", "Arquitecturas modernas en Kotlin, Cloud y IA.", Icons.Outlined.AutoAwesome),
+            Triple("Seguridad", "Cifrado, control de roles y trazabilidad total.", Icons.Outlined.Security),
+            Triple("Continuidad", "Operación offline-first sin pérdida de datos.", Icons.Outlined.CloudDone),
+            Triple("Agilidad", "Entregas iterativas con métricas verificables.", Icons.Outlined.Speed)
+        )
+    }
 
-    val equipo = listOf(
-        Triple("Luis Rodriguez", "Arquitecto Mobile & Lead Android", "Kotlin • Compose • MVVM"),
-        Triple("Christian Puscan", "UI/UX & Frontend Cloud Engineer", "Material 3 • Maps SDK • Firebase"),
-        Triple("Santiago Rosado", "Backend, Datos & QA Specialist", "SQLite • Firestore • APIs REST")
-    )
+    val equipo = remember {
+        listOf(
+            Triple("Luis Rodriguez", "Arquitecto Mobile & Lead Android", "Kotlin • Compose • MVVM"),
+            Triple("Christian Puscan", "UI/UX & Frontend Cloud Engineer", "Material 3 • Maps SDK • Firebase"),
+            Triple("Santiago Rosado", "Backend, Datos & QA Specialist", "SQLite • Firestore • APIs REST")
+        )
+    }
 
     ContenedorSeccionEstilizado(
         titulo = "Nuestra Empresa",
@@ -2134,7 +2149,9 @@ fun VistaContactos(
     var nombre by remember { mutableStateOf("") }
     var correo by remember { mutableStateOf("") }
     var telefono by remember { mutableStateOf("") }
-    val servicios = listOf("Software a Medida", "Cloud & Firebase", "App Móvil Android", "Ciberseguridad")
+    val servicios = remember {
+        listOf("Software a Medida", "Cloud & Firebase", "App Móvil Android", "Ciberseguridad")
+    }
     var servicioSeleccionado by remember { mutableStateOf(servicios.first()) }
     var mensaje by remember { mutableStateOf("") }
 
@@ -2946,7 +2963,9 @@ fun VistaEditarPerfil(
     fotoBitmap: ImageBitmap?
 ) {
     val context = LocalContext.current
-    val usuarioInicial = perfilUsuario?.usuario?.takeIf { it.isNotBlank() } ?: correoActual.substringBefore("@")
+    val usuarioInicial = remember(perfilUsuario?.usuario, correoActual) {
+        perfilUsuario?.usuario?.takeIf { it.isNotBlank() } ?: correoActual.substringBefore("@")
+    }
     var nuevoUsuario by remember(usuarioInicial) { mutableStateOf(usuarioInicial) }
     var errorUsuario by remember { mutableStateOf<String?>(null) }
     var guardandoUsuario by remember { mutableStateOf(false) }
