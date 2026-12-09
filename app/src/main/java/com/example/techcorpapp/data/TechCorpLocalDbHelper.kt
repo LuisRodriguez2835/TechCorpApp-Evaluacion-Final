@@ -29,17 +29,33 @@ data class ContactoOfflineRecord(
     val updatedAt: Long
 )
 
+data class ComprobanteLocalRecord(
+    val id: String,
+    val uid: String,
+    val tipoComprobante: String,
+    val documentoFiscal: String,
+    val cliente: String,
+    val correo: String,
+    val direccionEntrega: String,
+    val fechaEntregaEstimada: String,
+    val totalPen: Double,
+    val totalUsd: Double,
+    val rutaPdf: String,
+    val sincronizado: Boolean
+)
+
 class TechCorpLocalDbHelper(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
     companion object {
         private const val DB_NAME = "techcorp_local.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE_SALARIOS = "salarios_local"
         private const val TABLE_USUARIOS = "usuarios_local"
         private const val TABLE_CONTACTOS = "contactos_local"
         private const val TABLE_COTIZACIONES = "cotizaciones_local"
         private const val TABLE_TICKETS = "tickets_local"
+        private const val TABLE_COMPROBANTES = "comprobantes_local"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -125,6 +141,25 @@ class TechCorpLocalDbHelper(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_COMPROBANTES (
+                id TEXT PRIMARY KEY,
+                uid TEXT NOT NULL,
+                tipo_comprobante TEXT NOT NULL,
+                documento_fiscal TEXT NOT NULL,
+                cliente TEXT NOT NULL,
+                correo TEXT NOT NULL,
+                direccion_entrega TEXT NOT NULL,
+                fecha_entrega_estimada TEXT NOT NULL,
+                total_pen REAL NOT NULL,
+                total_usd REAL NOT NULL,
+                ruta_pdf TEXT NOT NULL,
+                sincronizado INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -133,7 +168,59 @@ class TechCorpLocalDbHelper(context: Context) :
         db.execSQL("DROP TABLE IF EXISTS $TABLE_CONTACTOS")
         db.execSQL("DROP TABLE IF EXISTS $TABLE_COTIZACIONES")
         db.execSQL("DROP TABLE IF EXISTS $TABLE_TICKETS")
+        db.execSQL("DROP TABLE IF EXISTS $TABLE_COMPROBANTES")
         onCreate(db)
+    }
+
+    // ==================== COMPROBANTES (BOLETA / FACTURA + PDF) ====================
+
+    fun guardarComprobanteLocal(item: ComprobanteLocalRecord) {
+        val values = ContentValues().apply {
+            put("id", item.id)
+            put("uid", item.uid)
+            put("tipo_comprobante", item.tipoComprobante)
+            put("documento_fiscal", item.documentoFiscal)
+            put("cliente", item.cliente)
+            put("correo", item.correo)
+            put("direccion_entrega", item.direccionEntrega)
+            put("fecha_entrega_estimada", item.fechaEntregaEstimada)
+            put("total_pen", item.totalPen)
+            put("total_usd", item.totalUsd)
+            put("ruta_pdf", item.rutaPdf)
+            put("sincronizado", if (item.sincronizado) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(TABLE_COMPROBANTES, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun obtenerComprobantesLocales(): List<ComprobanteLocalRecord> {
+        val lista = mutableListOf<ComprobanteLocalRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, uid, tipo_comprobante, documento_fiscal, cliente, correo, direccion_entrega, " +
+                    "fecha_entrega_estimada, total_pen, total_usd, ruta_pdf, sincronizado " +
+                    "FROM $TABLE_COMPROBANTES ORDER BY updated_at DESC LIMIT 20",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                lista.add(
+                    ComprobanteLocalRecord(
+                        id = c.getString(0),
+                        uid = c.getString(1),
+                        tipoComprobante = c.getString(2),
+                        documentoFiscal = c.getString(3),
+                        cliente = c.getString(4),
+                        correo = c.getString(5),
+                        direccionEntrega = c.getString(6),
+                        fechaEntregaEstimada = c.getString(7),
+                        totalPen = c.getDouble(8),
+                        totalUsd = c.getDouble(9),
+                        rutaPdf = c.getString(10),
+                        sincronizado = c.getInt(11) == 1
+                    )
+                )
+            }
+        }
+        return lista
     }
 
     // ==================== SALARIOS LOCAL ====================

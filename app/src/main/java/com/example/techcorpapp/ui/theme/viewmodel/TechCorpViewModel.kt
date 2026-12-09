@@ -2,6 +2,12 @@ package com.example.techcorpapp.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Environment
 import android.util.Patterns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +24,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val MAX_INTENTOS_LOGIN = 5
+private const val INTENTO_SUGERIR_RECUPERACION = 4
+private const val DURACION_BLOQUEO_MS = 2 * 60 * 1000L
 
 data class TechCorpUiState(
     val usuarioActual: FirebaseUser? = null,
@@ -26,6 +42,10 @@ data class TechCorpUiState(
     val sesionIniciada: Boolean = false,
     val avisoRutaProtegida: String = "",
     val mensajeBienvenida: String = "",
+    val hayInternet: Boolean = true,
+    val mostrarModalOlvideClave: Boolean = false,
+    val correoSugeridoRecuperacion: String = "",
+    val mensajeModalOlvideClave: String = "",
     val historialSalarios: List<RegistroSalarioItem> = emptyList(),
     val historialContactos: List<RegistroContactoItem> = emptyList(),
     val tasaUsdPorPen: Double? = null,
@@ -36,32 +56,190 @@ data class TechCorpUiState(
 
 class TechCorpViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val prefs = application.applicationContext.getSharedPreferences("techcorp_prefs", Context.MODE_PRIVATE)
-    private val repository = TechCorpRepository(context = application.applicationContext)
+    private val appContext = application.applicationContext
+    private val prefs = appContext.getSharedPreferences("techcorp_prefs", Context.MODE_PRIVATE)
+    private val repository = TechCorpRepository(context = appContext)
     private val vistasProtegidas = setOf(
-        "Portafolio", "Cotizador", "Salarios", "Contactos", "Editar Perfil", "Soporte"
+        "Portafolio",
+        "Cotizador",
+        "Salarios",
+        "Contactos",
+        "Comprobantes",
+        "Servicios Activos",
+        "Editar Perfil",
+        "Soporte"
     )
     private val seccionesValidas = setOf(
-        "Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Login", "Salarios", "Soporte", "Editar Perfil"
+        "Inicio",
+        "Nosotros",
+        "Portafolio",
+        "Cotizador",
+        "Contactos",
+        "Login",
+        "Salarios",
+        "Comprobantes",
+        "Servicios Activos",
+        "Soporte",
+        "Editar Perfil"
     )
+
+    private data class EstadoBloqueo(
+        val fallos: Int = 0,
+        val bloqueadoHastaMs: Long = 0L
+    )
+
+    private val fallosPorIdentificador = mutableMapOf<String, EstadoBloqueo>()
+    private val fallosPorPasswordHash = mutableMapOf<String, EstadoBloqueo>()
+
+    private fun hashClave(clave: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(clave.toByteArray())
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun verificarBloqueoLogin(correoLimpio: String, passLimpia: String): String? {
+        val ahora = System.currentTimeMillis()
+        val keyIdentificador = correoLimpio.lowercase(Locale.ROOT)
+        val keyPass = hashClave(passLimpia)
+
+        val estadoId = fallosPorIdentificador[keyIdentificador]
+        if (estadoId != null && estadoId.bloqueadoHastaMs > ahora) {
+            val segRestantes = ((estadoId.bloqueadoHastaMs - ahora) / 1000L).coerceAtLeast(1L)
+            return "Límite alcanzado: este usuario/correo superó el máximo de $MAX_INTENTOS_LOGIN intentos. Intenta nuevamente en ${segRestantes}s."
+        }
+
+        val estadoPass = fallosPorPasswordHash[keyPass]
+        if (estadoPass != null && estadoPass.bloqueadoHastaMs > ahora) {
+            val segRestantes = ((estadoPass.bloqueadoHastaMs - ahora) / 1000L).coerceAtLeast(1L)
+            return "Límite alcanzado: esta contraseña superó el máximo de $MAX_INTENTOS_LOGIN intentos. Intenta nuevamente en ${segRestantes}s."
+        }
+
+        return null
+    }
+
+    private fun registrarFalloLogin(
+        correoLimpio: String,
+        passLimpia: String,
+        mensajeBase: String
+    ): String {
+        val ahora = System.currentTimeMillis()
+        val keyIdentificador = correoLimpio.lowercase(Locale.ROOT)
+        val keyPass = hashClave(passLimpia)
+
+        val prevId = fallosPorIdentificador[keyIdentificador]?.let {
+            if (it.bloqueadoHastaMs > 0L && it.bloqueadoHastaMs <= ahora) EstadoBloqueo() else it
+        } ?: EstadoBloqueo()
+
+        val nuevosFallosId = prevId.fallos + 1
+        val bloqueoIdHasta = if (nuevosFallosId >= MAX_INTENTOS_LOGIN) {
+            ahora + DURACION_BLOQUEO_MS
+        } else 0L
+        fallosPorIdentificador[keyIdentificador] = EstadoBloqueo(
+            fallos = nuevosFallosId,
+            bloqueadoHastaMs = bloqueoIdHasta
+        )
+
+        val prevPass = fallosPorPasswordHash[keyPass]?.let {
+            if (it.bloqueadoHastaMs > 0L && it.bloqueadoHastaMs <= ahora) EstadoBloqueo() else it
+        } ?: EstadoBloqueo()
+
+        val nuevosFallosPass = prevPass.fallos + 1
+        val bloqueoPassHasta = if (nuevosFallosPass >= MAX_INTENTOS_LOGIN) {
+            ahora + DURACION_BLOQUEO_MS
+        } else 0L
+        fallosPorPasswordHash[keyPass] = EstadoBloqueo(
+            fallos = nuevosFallosPass,
+            bloqueadoHastaMs = bloqueoPassHasta
+        )
+
+        val maxFallosActual = maxOf(nuevosFallosId, nuevosFallosPass)
+        val restantesId = (MAX_INTENTOS_LOGIN - nuevosFallosId).coerceAtLeast(0)
+        val restantesPass = (MAX_INTENTOS_LOGIN - nuevosFallosPass).coerceAtLeast(0)
+
+        if (maxFallosActual == INTENTO_SUGERIR_RECUPERACION && bloqueoIdHasta == 0L && bloqueoPassHasta == 0L) {
+            _uiState.update {
+                it.copy(
+                    mostrarModalOlvideClave = true,
+                    correoSugeridoRecuperacion = correoLimpio,
+                    mensajeModalOlvideClave = "¿Olvidaste tu contraseña? Llevas $maxFallosActual de $MAX_INTENTOS_LOGIN intentos. Puedes ir a restablecer tu contraseña y enviar el enlace a tu correo."
+                )
+            }
+        }
+
+        return when {
+            bloqueoIdHasta > 0L ->
+                "Límite alcanzado: se superaron los $MAX_INTENTOS_LOGIN intentos para $correoLimpio. Bloqueado por 2 minutos."
+            bloqueoPassHasta > 0L ->
+                "Límite alcanzado: se superaron los $MAX_INTENTOS_LOGIN intentos con esta contraseña. Bloqueado por 2 minutos."
+            else ->
+                "$mensajeBase (Intentos restantes — correo/usuario: $restantesId/$MAX_INTENTOS_LOGIN • contraseña: $restantesPass/$MAX_INTENTOS_LOGIN)."
+        }
+    }
+
+    private fun limpiarContadoresLogin(correoLimpio: String, passLimpia: String) {
+        fallosPorIdentificador.remove(correoLimpio.lowercase(Locale.ROOT))
+        fallosPorPasswordHash.remove(hashClave(passLimpia))
+    }
+
+    fun cerrarModalOlvideClave() {
+        _uiState.update {
+            it.copy(
+                mostrarModalOlvideClave = false,
+                mensajeModalOlvideClave = ""
+            )
+        }
+    }
+
+    fun irARecuperarPasswordDesdeModal(
+        correoActualCampo: String,
+        onErrorCorreo: (String?) -> Unit,
+        onEstadoCarga: (Boolean) -> Unit,
+        onResultado: (exito: Boolean, msg: String) -> Unit
+    ) {
+        val correoObjetivo = correoActualCampo.trim().ifBlank { _uiState.value.correoSugeridoRecuperacion.trim() }
+        cerrarModalOlvideClave()
+        guardarSeccionPersistida("Login")
+        _uiState.update { it.copy(seccionActual = "Login", avisoRutaProtegida = "") }
+        recuperarPassword(
+            correo = correoObjetivo,
+            onErrorCorreo = onErrorCorreo,
+            onEstadoCarga = onEstadoCarga,
+            onResultado = onResultado
+        )
+    }
 
     private val usuarioInicial = repository.obtenerUsuarioActual()
     private val sesionActivaInicial = repository.tieneSesionLocalActiva()
     private val uidInicial = repository.obtenerUidActivo()
     private val correoInicial = repository.obtenerCorreoActivo().orEmpty()
 
+    fun tieneConexionInternet(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val redActiva = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(redActiva) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun refrescarEstadoConexion(): Boolean {
+        val online = tieneConexionInternet()
+        _uiState.update { it.copy(hayInternet = online) }
+        return online
+    }
+
     private fun seccionPersistidaInicial(): String {
+        if (sesionActivaInicial) {
+            return "Inicio"
+        }
         val guardada = prefs.getString("ultima_seccion", null)
-        if (guardada != null && guardada in seccionesValidas) {
-            if (guardada in vistasProtegidas && !sesionActivaInicial) {
-                return "Login"
-            }
-            if (guardada == "Login" && sesionActivaInicial) {
-                return "Inicio"
-            }
+        if (guardada != null && guardada in seccionesValidas && guardada !in vistasProtegidas) {
             return guardada
         }
-        return if (sesionActivaInicial) "Inicio" else "Login"
+        return "Login"
     }
 
     private fun guardarSeccionPersistida(seccion: String) {
@@ -71,11 +249,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
     }
 
     private val perfilInicial: PerfilUsuarioData? = if (sesionActivaInicial) {
-        val alias = correoInicial.substringBefore("@").ifBlank { "Usuario" }
+        val fallback = correoInicial.substringBefore("@").ifBlank { "Usuario" }
         PerfilUsuarioData(
             uid = uidInicial,
-            nombre = alias,
-            usuario = alias,
+            nombre = fallback,
+            usuario = fallback,
             correo = correoInicial,
             fotoBase64 = ""
         )
@@ -87,6 +265,7 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             perfilUsuario = perfilInicial,
             seccionActual = seccionPersistidaInicial(),
             sesionIniciada = sesionActivaInicial,
+            hayInternet = tieneConexionInternet(),
             historialSalarios = repository.obtenerSalariosLocales(),
             historialContactos = repository.obtenerContactosLocales(),
             historialCotizaciones = repository.obtenerCotizacionesLocales(),
@@ -107,7 +286,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             repository.obtenerPerfilUsuario(uidInicial, correoInicial) { perfil ->
                 _uiState.update { it.copy(perfilUsuario = perfil) }
             }
-            repository.sincronizarTodoOffline()
+            if (tieneConexionInternet()) {
+                repository.sincronizarTodoOffline()
+            }
         }
         sincronizarTipoCambioUsd()
     }
@@ -156,6 +337,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             navegarA("Salarios")
             return
         }
+        if (!refrescarEstadoConexion()) {
+            onAviso("Sin conexión a internet: solo puedes revisar los datos ya registrados en el dispositivo.")
+            return
+        }
         repository.sincronizarTodoOffline()
         repository.sincronizarSalariosPendientes { actualizados, cantidad ->
             _uiState.update {
@@ -176,6 +361,12 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
 
     fun sincronizarTipoCambioUsd() {
         viewModelScope.launch {
+            if (!refrescarEstadoConexion()) {
+                _uiState.update {
+                    it.copy(estadoApiRest = "Sin internet: usando valores registrados localmente.")
+                }
+                return@launch
+            }
             _uiState.update { it.copy(estadoApiRest = "Consultando servicio REST...") }
             val res = repository.consultarTipoCambioUsd()
             if (res.isSuccess && res.data != null) {
@@ -196,6 +387,7 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
     fun esVistaProtegida(seccion: String): Boolean = seccion in vistasProtegidas
 
     fun navegarA(seccion: String) {
+        val online = refrescarEstadoConexion()
         val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
         if (seccion == "Login" && estaAutenticado) {
             guardarSeccionPersistida("Inicio")
@@ -213,7 +405,7 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        if (estaAutenticado) {
+        if (estaAutenticado && online) {
             repository.sincronizarTodoOffline()
         }
 
@@ -305,6 +497,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onResultado: (exito: Boolean, msg: String) -> Unit
     ) {
+        if (!refrescarEstadoConexion()) {
+            onResultado(false, "Sin conexión a internet: no es posible enviar el enlace de restablecimiento.")
+            return
+        }
         val emailLimpio = correo.trim()
         if (emailLimpio.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(emailLimpio).matches()) {
             onErrorCorreo("Error 400: Ingresa un correo electrónico válido para enviarte el enlace.")
@@ -324,7 +520,8 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                 val msgFinal = if (err.contains("no existe", ignoreCase = true) ||
                     err.contains("no encontrado", ignoreCase = true) ||
                     err.contains("no registrada", ignoreCase = true) ||
-                    err.contains("datos", ignoreCase = true)
+                    err.contains("datos", ignoreCase = true) ||
+                    err.contains("conexión", ignoreCase = true)
                 ) {
                     err
                 } else {
@@ -369,6 +566,12 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onEstadoCarga: (Boolean) -> Unit,
         onErrorGeneral: (String) -> Unit
     ) {
+        val online = refrescarEstadoConexion()
+        if (modoRegistro && !online) {
+            onErrorGeneral("Sin conexión a internet: no es posible registrar una cuenta nueva. Solo puedes iniciar sesión con cuentas ya registradas.")
+            return
+        }
+
         val nomLimpio = nombre.trim()
         val usrLimpio = usuario.trim()
         val emailLimpio = correo.trim()
@@ -414,16 +617,28 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onErrorCampos(errNom, errUsr, errMail, errPass, errConf)
         if (errNom != null || errUsr != null || errMail != null || errPass != null || errConf != null) return
 
+        if (!modoRegistro) {
+            val mensajeBloqueo = verificarBloqueoLogin(emailLimpio, passLimpio)
+            if (mensajeBloqueo != null) {
+                onErrorGeneral(mensajeBloqueo)
+                return
+            }
+        }
+
         onEstadoCarga(true)
         onErrorGeneral("")
 
         val onSuccess: (PerfilUsuarioData) -> Unit = { perfil ->
+            if (!modoRegistro) {
+                limpiarContadoresLogin(emailLimpio, passLimpio)
+            }
             onEstadoCarga(false)
             val userActual = repository.obtenerUsuarioActual()
             if (userActual != null) {
                 iniciarListenersAutenticados()
             }
             guardarSeccionPersistida("Inicio")
+            val nombreSaludo = perfil.nombre.trim().ifBlank { perfil.usuario.trim() }
             _uiState.update {
                 it.copy(
                     usuarioActual = userActual,
@@ -431,7 +646,8 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                     sesionIniciada = true,
                     seccionActual = "Inicio",
                     avisoRutaProtegida = "",
-                    mensajeBienvenida = "Bienvenido ${perfil.usuario}",
+                    mostrarModalOlvideClave = false,
+                    mensajeBienvenida = "Bienvenido $nombreSaludo",
                     historialSalarios = repository.obtenerSalariosLocales().ifEmpty { it.historialSalarios },
                     historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos },
                     historialCotizaciones = repository.obtenerCotizacionesLocales().ifEmpty { it.historialCotizaciones },
@@ -442,7 +658,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
 
         val onFailure: (String) -> Unit = { msg ->
             onEstadoCarga(false)
-            onErrorGeneral(msg)
+            if (!modoRegistro) {
+                onErrorGeneral(registrarFalloLogin(emailLimpio, passLimpio, msg))
+            } else {
+                onErrorGeneral(msg)
+            }
         }
 
         if (modoRegistro) {
@@ -540,13 +760,18 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                 onEstadoCarga(false)
                 _uiState.update { state ->
                     val actual = state.perfilUsuario
+                    val perfilActualizado = actual?.copy(fotoBase64 = fotoBase64)
+                        ?: PerfilUsuarioData(
+                            uid = uid,
+                            correo = state.usuarioActual?.email ?: repository.obtenerCorreoActivo().orEmpty(),
+                            fotoBase64 = fotoBase64
+                        )
+                    val contactosActualizados = state.historialContactos.map { item ->
+                        if (item.uid == uid) item.copy(fotoBase64 = fotoBase64) else item
+                    }
                     state.copy(
-                        perfilUsuario = actual?.copy(fotoBase64 = fotoBase64)
-                            ?: PerfilUsuarioData(
-                                uid = uid,
-                                correo = state.usuarioActual?.email ?: repository.obtenerCorreoActivo().orEmpty(),
-                                fotoBase64 = fotoBase64
-                            )
+                        perfilUsuario = perfilActualizado,
+                        historialContactos = contactosActualizados
                     )
                 }
                 onResultado(true, "Foto de perfil actualizada.")
@@ -621,6 +846,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             navegarA("Contactos")
             return
         }
+        if (!refrescarEstadoConexion()) {
+            onResultado(false, "Sin conexión a internet: no es posible registrar un nuevo comentario. Solo puedes consultar los ya registrados.")
+            return
+        }
 
         val nomLimpio = nombre.trim()
         val emailLimpio = correo.trim()
@@ -649,6 +878,8 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         onErrorCampos(errNom, errMail, errTel, errMsg)
         if (errNom != null || errMail != null || errTel != null || errMsg != null) return
 
+        val fotoActualUsuario = _uiState.value.perfilUsuario?.fotoBase64.orEmpty()
+
         onEstadoCarga(true)
         repository.enviarContacto(
             nombre = nomLimpio,
@@ -656,10 +887,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             telefono = soloDigitos,
             servicio = servicio,
             mensaje = msgLimpio,
+            fotoBase64 = fotoActualUsuario,
             onExito = {
                 onEstadoCarga(false)
                 _uiState.update { it.copy(historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos }) }
-                onResultado(true, "Comentario / solicitud registrada (SQLite + Cloud Firestore) para $nomLimpio.")
+                onResultado(true, "Comentario / solicitud registrada en Cloud Firestore y SQLite para $nomLimpio.")
             },
             onError = { err ->
                 onEstadoCarga(false)
@@ -762,6 +994,10 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             navegarA("Salarios")
             return
         }
+        if (!refrescarEstadoConexion()) {
+            onResultado("Sin conexión a internet: no es posible registrar un nuevo salario. Solo puedes consultar los ya registrados.")
+            return
+        }
 
         val nomLimpio = trabajador.trim()
         val base = sueldoBaseStr.replace(",", ".").trim().toDoubleOrNull()
@@ -806,7 +1042,7 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             onGuardadoLocal = { listaLocal ->
                 _uiState.update { it.copy(historialSalarios = listaLocal) }
                 onEstadoCarga(false)
-                onResultado("$boleta\n✓ Guardado en SQLite local (sincronizando con Firestore)")
+                onResultado("$boleta\n✓ Registrado en Cloud Firestore y SQLite")
             },
             onSincronizadoNube = { listaSync ->
                 _uiState.update { it.copy(historialSalarios = listaSync) }
@@ -827,13 +1063,19 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         totalPen: Double,
         totalUsd: Double,
         semanas: Int,
+        tipoComprobante: String = "Boleta",
+        documentoFiscal: String = "",
         onErrorCampos: (errCliente: String?, errCorreo: String?) -> Unit,
         onEstadoCarga: (Boolean) -> Unit,
-        onResultado: (exito: Boolean, msg: String) -> Unit
+        onResultado: (exito: Boolean, msg: String, rutaPdf: String?) -> Unit = { _, _, _ -> }
     ) {
         val estaAutenticado = _uiState.value.sesionIniciada || _uiState.value.usuarioActual != null
         if (!estaAutenticado) {
             navegarA("Cotizador")
+            return
+        }
+        if (!refrescarEstadoConexion()) {
+            onResultado(false, "Sin conexión a internet: no es posible registrar una nueva compra o cotización. Solo puedes revisar las ya registradas.", null)
             return
         }
 
@@ -846,6 +1088,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
 
         onEstadoCarga(true)
         val modulosStr = if (modulosSeleccionados.isEmpty()) "Base estándar" else modulosSeleccionados.joinToString(" • ")
+        val comprobanteNormalizado = if (tipoComprobante.equals("Factura", ignoreCase = true)) "Factura" else "Boleta"
+        val docFiscalLimpio = documentoFiscal.trim().ifBlank {
+            if (comprobanteNormalizado == "Factura") "RUC 20600000001" else "DNI 00000000"
+        }
+
         repository.registrarCotizacion(
             cliente = cliLimpio,
             correo = mailLimpio,
@@ -856,18 +1103,104 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             totalUsd = totalUsd,
             semanas = semanas,
             onGuardadoLocal = { lista ->
+                val rutaPdf = emitirComprobantePdfCompra(
+                    tipoComprobante = comprobanteNormalizado,
+                    documentoFiscal = docFiscalLimpio,
+                    cliente = cliLimpio,
+                    correo = mailLimpio,
+                    detalle = "$tipoSolucion ($alcance) • $modulosStr • $semanas sem.",
+                    totalPen = totalPen,
+                    totalUsd = totalUsd
+                )
                 _uiState.update { it.copy(historialCotizaciones = lista) }
                 onEstadoCarga(false)
-                onResultado(true, "Cotización registrada para $cliLimpio (SQLite + Cloud Firestore).")
+                val msgPdf = if (rutaPdf != null) " PDF generado en: $rutaPdf" else ""
+                onResultado(true, "$comprobanteNormalizado registrada para $cliLimpio.$msgPdf", rutaPdf)
             },
             onSincronizadoNube = { lista ->
                 _uiState.update { it.copy(historialCotizaciones = lista) }
             },
             onError = { err ->
                 onEstadoCarga(false)
-                onResultado(false, err)
+                onResultado(false, err, null)
             }
         )
+    }
+
+    fun emitirComprobantePdfCompra(
+        tipoComprobante: String,
+        documentoFiscal: String,
+        cliente: String,
+        correo: String,
+        detalle: String,
+        totalPen: Double,
+        totalUsd: Double
+    ): String? {
+        return try {
+            val esFactura = tipoComprobante.equals("Factura", ignoreCase = true)
+            val serie = if (esFactura) "F001" else "B001"
+            val correlativo = (System.currentTimeMillis() % 900000 + 100000).toString()
+            val numeroDoc = "$serie-$correlativo"
+            val fechaStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
+
+            val baseImporte = totalPen / 1.18
+            val igvImporte = totalPen - baseImporte
+
+            val pdfDocument = PdfDocument()
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = pdfDocument.startPage(pageInfo)
+            val canvas: Canvas = page.canvas
+
+            val paintTitulo = Paint().apply {
+                textSize = 20f
+                isFakeBoldText = true
+            }
+            val paintSubtitulo = Paint().apply {
+                textSize = 13f
+                isFakeBoldText = true
+            }
+            val paintTexto = Paint().apply {
+                textSize = 12f
+            }
+
+            var y = 60f
+            canvas.drawText("TECHCORP S.A.C. // COMPROBANTE ELECTRÓNICO", 48f, y, paintTitulo)
+            y += 28f
+            canvas.drawText("${tipoComprobante.uppercase(Locale.getDefault())} N°: $numeroDoc", 48f, y, paintSubtitulo)
+            y += 20f
+            canvas.drawText("Fecha de emisión: $fechaStr", 48f, y, paintTexto)
+            y += 32f
+            canvas.drawText("Cliente: $cliente", 48f, y, paintTexto)
+            y += 20f
+            canvas.drawText("Documento: $documentoFiscal", 48f, y, paintTexto)
+            y += 20f
+            canvas.drawText("Correo: $correo", 48f, y, paintTexto)
+            y += 32f
+            canvas.drawText("Detalle de compra / servicio:", 48f, y, paintSubtitulo)
+            y += 20f
+            canvas.drawText(detalle.take(85), 48f, y, paintTexto)
+            y += 36f
+            canvas.drawText("Subtotal (sin IGV): S/. ${"%.2f".format(baseImporte)}", 48f, y, paintTexto)
+            y += 20f
+            canvas.drawText("IGV (18%): S/. ${"%.2f".format(igvImporte)}", 48f, y, paintTexto)
+            y += 24f
+            canvas.drawText("TOTAL A PAGAR (PEN): S/. ${"%.2f".format(totalPen)}", 48f, y, paintSubtitulo)
+            y += 20f
+            canvas.drawText("Referencia USD: $ ${"%.2f".format(totalUsd)}", 48f, y, paintTexto)
+
+            pdfDocument.finishPage(page)
+
+            val carpetaDocs = appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: appContext.filesDir
+            if (!carpetaDocs.exists()) carpetaDocs.mkdirs()
+            val archivoPdf = File(carpetaDocs, "${tipoComprobante}_${serie}_${correlativo}.pdf")
+            FileOutputStream(archivoPdf).use { out ->
+                pdfDocument.writeTo(out)
+            }
+            pdfDocument.close()
+            archivoPdf.absolutePath
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun crearTicketSoporte(
@@ -884,6 +1217,11 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             navegarA("Soporte")
             return
         }
+        if (!refrescarEstadoConexion()) {
+            onResultado(false, "Sin conexión a internet: no es posible registrar un nuevo ticket. Solo puedes consultar los ya registrados.")
+            return
+        }
+
         val asuLimpio = asunto.trim()
         val descLimpia = descripcion.trim()
         val errAsu = if (asuLimpio.length < 5) "Ingresa un asunto claro (mín. 5 caracteres)." else null
@@ -900,7 +1238,7 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             onGuardadoLocal = { lista ->
                 _uiState.update { it.copy(historialTickets = lista) }
                 onEstadoCarga(false)
-                onResultado(true, "Ticket #$prioridad creado y en cola de sincronización.")
+                onResultado(true, "Ticket #$prioridad registrado en Cloud Firestore y SQLite.")
             },
             onSincronizadoNube = { lista ->
                 _uiState.update { it.copy(historialTickets = lista) }

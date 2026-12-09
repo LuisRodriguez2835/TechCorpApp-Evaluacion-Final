@@ -22,12 +22,17 @@ class CotizadorFragment : Fragment() {
             setContent {
                 TechCorpAppTheme {
                     val state by vm.uiState.collectAsState()
+                    val uidActivo = state.perfilUsuario?.uid
+                        ?.takeIf { it.isNotBlank() }
+                        ?: state.usuarioActual?.uid.orEmpty()
+
                     VistaCotizador(
                         vm = vm,
                         tasaUsdPorPen = state.tasaUsdPorPen,
                         correoInicial = state.perfilUsuario?.correo ?: state.usuarioActual?.email.orEmpty(),
                         nombreInicial = state.perfilUsuario?.nombre.orEmpty(),
-                        historial = state.historialCotizaciones
+                        historial = state.historialCotizaciones,
+                        usuarioActualUid = uidActivo
                     )
                 }
             }

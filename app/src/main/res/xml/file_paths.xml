@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path name="docs_externos" path="Documents/" />
+    <files-path name="docs_internos" path="Documents/" />
+    <cache-path name="cache_pdfs" path="." />
+</paths>

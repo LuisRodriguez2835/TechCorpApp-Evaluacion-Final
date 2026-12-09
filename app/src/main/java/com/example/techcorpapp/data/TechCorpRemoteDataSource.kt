@@ -1,18 +1,31 @@
 package com.example.techcorpapp.data
 
+import android.location.Location
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 data class ApiResult<out T>(
     val isSuccess: Boolean,
     val data: T? = null,
     val statusCode: Int? = null,
     val errorMessage: String = ""
+)
+
+data class ResultadoUbicacionCliente(
+    val direccionFormateada: String,
+    val latitud: Double,
+    val longitud: Double,
+    val distanciaDesdeBrenaKm: Double
 )
 
 object ApiErrorMapper {
@@ -34,6 +47,12 @@ object ApiErrorMapper {
 }
 
 class TechCorpRemoteDataSource {
+
+    companion object {
+        // Sede principal en Breña, Lima, Perú
+        private const val SEDE_BRENA_LAT = -12.0665
+        private const val SEDE_BRENA_LNG = -77.0485
+    }
 
     suspend fun obtenerTasaUsdDesdePen(): ApiResult<Double> = withContext(Dispatchers.IO) {
         val endpoint = "https://open.er-api.com/v6/latest/PEN"
@@ -92,4 +111,126 @@ class TechCorpRemoteDataSource {
             connection?.disconnect()
         }
     }
+
+    suspend fun calcularFechaEntregaDiasHabilesPeru(semanas: Int): ApiResult<String> =
+        withContext(Dispatchers.IO) {
+            val diasHabilesSolicitados = (semanas.coerceAtLeast(1)) * 5
+            val calendario = Calendar.getInstance()
+            val anio = calendario.get(Calendar.YEAR)
+            val feriadosSet = mutableSetOf<String>()
+
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://date.nager.at/api/v3/PublicHolidays/$anio/PE").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
+                    val arr = JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val fecha = arr.optJSONObject(i)?.optString("date").orEmpty()
+                        if (fecha.isNotBlank()) feriadosSet.add(fecha)
+                    }
+                }
+            } catch (_: Exception) {
+                // Si el servicio de feriados no responde, continúa calculando fines de semana
+            } finally {
+                connection?.disconnect()
+            }
+
+            val formatoIso = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val formatoSalida = SimpleDateFormat("dd/MM/yyyy", Locale("es", "PE"))
+            var agregados = 0
+
+            while (agregados < diasHabilesSolicitados) {
+                calendario.add(Calendar.DAY_OF_YEAR, 1)
+                val diaSemana = calendario.get(Calendar.DAY_OF_WEEK)
+                val esFinDeSemana = diaSemana == Calendar.SATURDAY || diaSemana == Calendar.SUNDAY
+                val esFeriado = formatoIso.format(calendario.time) in feriadosSet
+                if (!esFinDeSemana && !esFeriado) {
+                    agregados++
+                }
+            }
+
+            ApiResult(isSuccess = true, data = formatoSalida.format(calendario.time), statusCode = 200)
+        }
+
+    suspend fun geocodificarDireccionYDistancia(direccion: String): ApiResult<ResultadoUbicacionCliente> =
+        withContext(Dispatchers.IO) {
+            val consulta = direccion.trim()
+            if (consulta.length < 4) {
+                return@withContext ApiResult(
+                    isSuccess = false,
+                    statusCode = 400,
+                    errorMessage = ApiErrorMapper.mensajePorCodigoHttp(400, "Dirección muy corta")
+                )
+            }
+
+            var connection: HttpURLConnection? = null
+            try {
+                val queryEncoded = URLEncoder.encode("$consulta, Lima, Perú", "UTF-8")
+                val endpoint = "https://nominatim.openstreetmap.org/search?q=$queryEncoded&format=json&limit=1"
+                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "TechCorpApp/1.0 (contacto@techcorp.pe)")
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    return@withContext ApiResult(
+                        isSuccess = false,
+                        statusCode = code,
+                        errorMessage = ApiErrorMapper.mensajePorCodigoHttp(code, "Geocodificación no disponible")
+                    )
+                }
+
+                val body = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
+                val arr = JSONArray(body)
+                if (arr.length() == 0) {
+                    return@withContext ApiResult(
+                        isSuccess = false,
+                        statusCode = 404,
+                        errorMessage = ApiErrorMapper.mensajePorCodigoHttp(404, "Dirección no encontrada")
+                    )
+                }
+
+                val obj = arr.getJSONObject(0)
+                val lat = obj.optDouble("lat", SEDE_BRENA_LAT)
+                val lon = obj.optDouble("lon", SEDE_BRENA_LNG)
+                val displayName = obj.optString("display_name", consulta)
+
+                val resultadosDist = FloatArray(1)
+                Location.distanceBetween(SEDE_BRENA_LAT, SEDE_BRENA_LNG, lat, lon, resultadosDist)
+                val distanciaKm = (resultadosDist[0] / 1000.0).toDouble()
+
+                ApiResult(
+                    isSuccess = true,
+                    statusCode = code,
+                    data = ResultadoUbicacionCliente(
+                        direccionFormateada = displayName,
+                        latitud = lat,
+                        longitud = lon,
+                        distanciaDesdeBrenaKm = distanciaKm
+                    )
+                )
+            } catch (e: Exception) {
+                ApiResult(
+                    isSuccess = false,
+                    statusCode = 503,
+                    errorMessage = ApiErrorMapper.mensajePorCodigoHttp(
+                        503,
+                        e.localizedMessage ?: "Error de red en geocodificación"
+                    )
+                )
+            } finally {
+                connection?.disconnect()
+            }
+        }
 }

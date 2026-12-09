@@ -13,7 +13,7 @@ import androidx.fragment.app.activityViewModels
 import com.example.techcorpapp.ui.theme.TechCorpAppTheme
 import com.example.techcorpapp.ui.viewmodel.TechCorpViewModel
 
-class SalarioFragment : Fragment() {
+class ServiciosAnuladosFragment : Fragment() {
     private val vm: TechCorpViewModel by activityViewModels()
 
     override fun onCreateView(
@@ -25,10 +25,16 @@ class SalarioFragment : Fragment() {
         setContent {
             TechCorpAppTheme {
                 val state by vm.uiState.collectAsState()
-                VistaSalario(
-                    vm = vm,
-                    recienteLogin = state.sesionIniciada,
-                    historialSalarios = state.historialSalarios
+                val uidActivo = state.perfilUsuario?.uid
+                    ?.takeIf { it.isNotBlank() }
+                    ?: state.usuarioActual?.uid.orEmpty()
+                val nombreMostrar = state.perfilUsuario?.nombre
+                    ?.takeIf { it.isNotBlank() }
+                    ?: state.usuarioActual?.email.orEmpty().substringBefore("@")
+
+                VistaServiciosAnulados(
+                    usuarioActualUid = uidActivo,
+                    nombreUsuario = nombreMostrar
                 )
             }
         }

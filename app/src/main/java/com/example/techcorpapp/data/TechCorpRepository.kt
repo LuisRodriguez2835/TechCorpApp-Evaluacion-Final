@@ -1,6 +1,8 @@
 package com.example.techcorpapp.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
@@ -40,7 +42,8 @@ data class RegistroContactoItem(
     val nombre: String = "",
     val correo: String = "",
     val servicio: String = "",
-    val mensaje: String = ""
+    val mensaje: String = "",
+    val fotoBase64: String = ""
 )
 
 data class RegistroCotizacionItem(
@@ -79,6 +82,24 @@ class TechCorpRepository(
     private val prefs = appContext?.getSharedPreferences("techcorp_session_prefs", Context.MODE_PRIVATE)
     private val localDb: TechCorpLocalDbHelper? = appContext?.let {
         TechCorpLocalDbHelper(it)
+    }
+
+    private val fotosPorUidCache = mutableMapOf<String, String>()
+    private val fotosPorCorreoCache = mutableMapOf<String, String>()
+    private val fotosPorComentarioIdCache = mutableMapOf<String, String>()
+
+    fun hayConexionInternet(): Boolean {
+        val ctx = appContext ?: return true
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val redActiva = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(redActiva) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun hashPassword(password: String): String {
@@ -130,10 +151,77 @@ class TechCorpRepository(
         limpiarSesionLocalActiva()
     }
 
+    private fun registrarFotoUsuarioEnCache(uid: String, correo: String, fotoBase64: String) {
+        if (fotoBase64.isNotBlank()) {
+            if (uid.isNotBlank()) fotosPorUidCache[uid] = fotoBase64
+            if (correo.isNotBlank()) fotosPorCorreoCache[correo.trim().lowercase()] = fotoBase64
+        }
+    }
+
+    private fun resolverFotoAutorActual(
+        uid: String,
+        correo: String,
+        fotoRespaldoComentario: String = ""
+    ): String {
+        if (uid.isNotBlank()) {
+            fotosPorUidCache[uid]?.takeIf { it.isNotBlank() }?.let { return it }
+            localDb?.obtenerUsuarioOfflinePorUid(uid)?.fotoBase64?.takeIf { it.isNotBlank() }?.let {
+                fotosPorUidCache[uid] = it
+                return it
+            }
+        }
+        if (correo.isNotBlank()) {
+            val claveCorreo = correo.trim().lowercase()
+            fotosPorCorreoCache[claveCorreo]?.takeIf { it.isNotBlank() }?.let { return it }
+            localDb?.obtenerUsuarioOfflinePorCorreo(correo)?.fotoBase64?.takeIf { it.isNotBlank() }?.let {
+                fotosPorCorreoCache[claveCorreo] = it
+                return it
+            }
+        }
+        return fotoRespaldoComentario
+    }
+
+    fun cargarFotosUsuariosParaComentarios(
+        comentarios: List<RegistroContactoItem>,
+        onActualizado: (List<RegistroContactoItem>) -> Unit
+    ) {
+        if (!hayConexionInternet() || comentarios.isEmpty()) return
+
+        val uidsPendientes = comentarios
+            .map { it.uid.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("offline_") && it != "invitado" && !fotosPorUidCache.containsKey(it) }
+            .distinct()
+
+        uidsPendientes.forEach { uidDoc ->
+            db.collection("usuarios").document(uidDoc)
+                .get()
+                .addOnSuccessListener { doc ->
+                    if (doc != null && doc.exists()) {
+                        val foto = doc.getString("fotoBase64").orEmpty()
+                        val correo = doc.getString("correo").orEmpty()
+                        fotosPorUidCache[uidDoc] = foto
+                        if (correo.isNotBlank() && foto.isNotBlank()) {
+                            fotosPorCorreoCache[correo.trim().lowercase()] = foto
+                        }
+                        val actualizada = comentarios.map { item ->
+                            val fotoResuelta = if (item.uid == uidDoc) {
+                                foto.ifBlank { item.fotoBase64 }
+                            } else {
+                                resolverFotoAutorActual(item.uid, item.correo, item.fotoBase64)
+                            }
+                            item.copy(fotoBase64 = fotoResuelta)
+                        }
+                        onActualizado(actualizada)
+                    }
+                }
+        }
+    }
+
     private fun perfilFallback(uid: String, correoFallback: String): PerfilUsuarioData {
         val offline = localDb?.obtenerUsuarioOfflinePorCorreo(correoFallback)
             ?: localDb?.obtenerUsuarioOfflinePorUid(uid)
         if (offline != null) {
+            registrarFotoUsuarioEnCache(offline.uid, offline.correo, offline.fotoBase64)
             return PerfilUsuarioData(
                 uid = offline.uid.ifBlank { uid },
                 nombre = offline.nombre,
@@ -202,6 +290,11 @@ class TechCorpRepository(
         onExito: () -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!hayConexionInternet()) {
+            onError("No es posible enviar el enlace de restablecimiento sin conexión a Internet.")
+            return
+        }
+
         val correoLimpio = correo.trim()
         val existeLocal = try {
             localDb?.obtenerUsuarioOfflinePorCorreo(correoLimpio) != null
@@ -233,15 +326,7 @@ class TechCorpRepository(
             }
             .addOnFailureListener { e ->
                 if (esErrorDeRed(e)) {
-                    if (existeLocal) {
-                        onError(
-                            "No es posible enviar el enlace de restablecimiento sin conexión a Internet."
-                        )
-                    } else {
-                        onError(
-                            "No es posible restablecer la contraseña: no hay datos de cuenta locales ni conexión para verificar el correo en TechCorpApp."
-                        )
-                    }
+                    onError("No es posible enviar el enlace de restablecimiento sin conexión a Internet.")
                 } else if (existeLocal) {
                     enviarEnlaceAuth()
                 } else {
@@ -258,7 +343,7 @@ class TechCorpRepository(
         onResultado: (PerfilUsuarioData) -> Unit
     ) {
         val local = perfilFallback(uid, correoFallback)
-        if (uid.isBlank() || uid.startsWith("offline_")) {
+        if (uid.isBlank() || uid.startsWith("offline_") || !hayConexionInternet()) {
             onResultado(local)
             return
         }
@@ -271,6 +356,7 @@ class TechCorpRepository(
                     val nombreDoc = doc.getString("nombre") ?: correoDoc.substringBefore("@")
                     val usuarioDoc = doc.getString("usuario") ?: correoDoc.substringBefore("@")
                     val fotoDoc = doc.getString("fotoBase64") ?: ""
+                    registrarFotoUsuarioEnCache(uid, correoDoc, fotoDoc)
                     val existente = localDb?.obtenerUsuarioOfflinePorCorreo(correoDoc)
                     localDb?.guardarUsuarioOffline(
                         uid = uid,
@@ -302,6 +388,27 @@ class TechCorpRepository(
     ) {
         val emailLimpio = correo.trim()
         val passHash = hashPassword(password)
+        val localUser = localDb?.obtenerUsuarioOfflinePorCorreo(emailLimpio)
+
+        if (!hayConexionInternet()) {
+            if (localUser != null && localUser.passwordHash == passHash) {
+                val uidEfectivo = localUser.uid.ifBlank { "offline_${UUID.randomUUID()}" }
+                registrarFotoUsuarioEnCache(uidEfectivo, localUser.correo, localUser.fotoBase64)
+                guardarSesionLocalActiva(uidEfectivo, localUser.correo)
+                onExito(
+                    PerfilUsuarioData(
+                        uid = uidEfectivo,
+                        nombre = localUser.nombre,
+                        usuario = localUser.usuario,
+                        correo = localUser.correo,
+                        fotoBase64 = localUser.fotoBase64
+                    )
+                )
+            } else {
+                onError("Sin conexión a internet: solo puedes iniciar sesión con cuentas ya registradas en este dispositivo.")
+            }
+            return
+        }
 
         auth.signInWithEmailAndPassword(emailLimpio, password)
             .addOnSuccessListener { result ->
@@ -310,6 +417,7 @@ class TechCorpRepository(
                 val emailReal = user?.email ?: emailLimpio
                 guardarSesionLocalActiva(uid, emailReal)
                 obtenerPerfilUsuario(uid, emailReal) { perfil ->
+                    registrarFotoUsuarioEnCache(uid, emailReal, perfil.fotoBase64)
                     localDb?.guardarUsuarioOffline(
                         uid = uid,
                         nombre = perfil.nombre,
@@ -324,9 +432,9 @@ class TechCorpRepository(
                 }
             }
             .addOnFailureListener { e ->
-                val localUser = localDb?.obtenerUsuarioOfflinePorCorreo(emailLimpio)
                 if (esErrorDeRed(e) && localUser != null && localUser.passwordHash == passHash) {
                     val uidEfectivo = localUser.uid.ifBlank { "offline_${UUID.randomUUID()}" }
+                    registrarFotoUsuarioEnCache(uidEfectivo, localUser.correo, localUser.fotoBase64)
                     guardarSesionLocalActiva(uidEfectivo, localUser.correo)
                     onExito(
                         PerfilUsuarioData(
@@ -352,6 +460,11 @@ class TechCorpRepository(
         onExito: (PerfilUsuarioData) -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!hayConexionInternet()) {
+            onError("Sin conexión a internet: no es posible registrar una cuenta nueva. Conéctate a internet para crear un usuario.")
+            return
+        }
+
         val emailLimpio = correo.trim()
         val passHash = hashPassword(password)
 
@@ -370,6 +483,7 @@ class TechCorpRepository(
                     onExito(perfilData)
                     return@addOnSuccessListener
                 }
+                registrarFotoUsuarioEnCache(uid, emailLimpio, fotoBase64)
                 guardarSesionLocalActiva(uid, emailLimpio)
                 localDb?.guardarUsuarioOffline(
                     uid = uid,
@@ -401,31 +515,7 @@ class TechCorpRepository(
             }
             .addOnFailureListener { e ->
                 if (esErrorDeRed(e)) {
-                    val existente = localDb?.obtenerUsuarioOfflinePorCorreo(emailLimpio)
-                    if (existente != null) {
-                        onError("Error 409: Este correo ya está registrado en el dispositivo.")
-                        return@addOnFailureListener
-                    }
-                    val uidOffline = "offline_${UUID.randomUUID()}"
-                    localDb?.guardarUsuarioOffline(
-                        uid = uidOffline,
-                        nombre = nombre,
-                        usuario = usuario,
-                        correo = emailLimpio,
-                        passwordHash = passHash,
-                        fotoBase64 = fotoBase64,
-                        sincronizado = false
-                    )
-                    guardarSesionLocalActiva(uidOffline, emailLimpio)
-                    onExito(
-                        PerfilUsuarioData(
-                            uid = uidOffline,
-                            nombre = nombre,
-                            usuario = usuario,
-                            correo = emailLimpio,
-                            fotoBase64 = fotoBase64
-                        )
-                    )
+                    onError("Sin conexión a internet: no es posible registrar una cuenta nueva.")
                 } else {
                     onError(formatearErrorFirebase(e, 409, "Registro de usuario"))
                 }
@@ -457,7 +547,13 @@ class TechCorpRepository(
                 sincronizado = false
             )
         }
-        if (uidEfectivo.startsWith("offline_")) {
+        if (campo == "fotoBase64") {
+            fotosPorUidCache[uidEfectivo] = valor
+            actualLocal?.correo?.takeIf { it.isNotBlank() }?.let {
+                fotosPorCorreoCache[it.trim().lowercase()] = valor
+            }
+        }
+        if (uidEfectivo.startsWith("offline_") || !hayConexionInternet()) {
             onExito()
             return
         }
@@ -503,7 +599,7 @@ class TechCorpRepository(
             return
         }
 
-        if (user == null) {
+        if (user == null || !hayConexionInternet()) {
             val local = localDb?.obtenerUsuarioOfflinePorCorreo(email)
             if (local != null && local.passwordHash == hashPassword(passwordActual)) {
                 localDb?.guardarUsuarioOffline(
@@ -568,23 +664,25 @@ class TechCorpRepository(
         val limpiarLocalYFinalizar: () -> Unit = {
             if (uidActivo.isNotBlank()) {
                 localDb?.eliminarUsuarioOfflinePorUid(uidActivo)
+                fotosPorUidCache.remove(uidActivo)
             }
             if (emailActivo.isNotBlank()) {
                 localDb?.eliminarUsuarioOfflinePorCorreo(emailActivo)
+                fotosPorCorreoCache.remove(emailActivo.trim().lowercase())
             }
             auth.signOut()
             limpiarSesionLocalActiva()
             onExito()
         }
 
-        if (user == null) {
+        if (user == null || !hayConexionInternet()) {
             val local = if (emailActivo.isNotBlank()) {
                 localDb?.obtenerUsuarioOfflinePorCorreo(emailActivo)
             } else {
                 localDb?.obtenerUsuarioOfflinePorUid(uidActivo)
             }
             if (local != null && local.passwordHash == hashPassword(passLimpia)) {
-                if (uidActivo.isNotBlank() && !uidActivo.startsWith("offline_")) {
+                if (uidActivo.isNotBlank() && !uidActivo.startsWith("offline_") && hayConexionInternet()) {
                     db.collection("usuarios").document(uidActivo).delete()
                 }
                 limpiarLocalYFinalizar()
@@ -628,11 +726,14 @@ class TechCorpRepository(
             }
     }
 
-    // ==================== CRUD CONTACTOS / COMENTARIOS (OFFLINE-FIRST + FIRESTORE) ====================
+    // ==================== CRUD CONTACTOS / COMENTARIOS ====================
 
     fun obtenerContactosLocales(): List<RegistroContactoItem> {
         return try {
-            localDb?.obtenerContactosLocales() ?: emptyList()
+            (localDb?.obtenerContactosLocales() ?: emptyList()).map { item ->
+                val respaldo = fotosPorComentarioIdCache[item.id] ?: item.fotoBase64
+                item.copy(fotoBase64 = resolverFotoAutorActual(item.uid, item.correo, respaldo))
+            }
         } catch (_: Exception) {
             emptyList()
         }
@@ -644,11 +745,22 @@ class TechCorpRepository(
         telefono: String,
         servicio: String,
         mensaje: String,
+        fotoBase64: String = "",
         onExito: () -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!hayConexionInternet()) {
+            onError("Sin conexión a internet: no es posible registrar un nuevo comentario. Solo puedes consultar los ya registrados.")
+            return
+        }
+
         val uidActual = obtenerUidActivo().ifBlank { "invitado" }
+        val fotoActual = resolverFotoAutorActual(uidActual, correo, fotoBase64)
+        registrarFotoUsuarioEnCache(uidActual, correo, fotoActual)
         val idUnico = UUID.randomUUID().toString()
+        if (fotoActual.isNotBlank()) {
+            fotosPorComentarioIdCache[idUnico] = fotoActual
+        }
 
         localDb?.guardarOActualizarContactoLocal(
             id = idUnico,
@@ -670,6 +782,7 @@ class TechCorpRepository(
             "telefono" to telefono,
             "servicio" to servicio,
             "mensaje" to mensaje,
+            "fotoBase64" to fotoActual,
             "estado" to "Pendiente",
             "uid" to uidActual,
             "fecha" to Timestamp.now()
@@ -681,8 +794,8 @@ class TechCorpRepository(
                 onExito()
             }
             .addOnFailureListener { e ->
-                if (esErrorDeRed(e) || localDb != null) {
-                    onExito()
+                if (esErrorDeRed(e)) {
+                    onError("Sin conexión a internet: no es posible registrar un nuevo comentario.")
                 } else {
                     onError(formatearErrorFirebase(e, 503, "Guardar contacto"))
                 }
@@ -716,6 +829,11 @@ class TechCorpRepository(
             sincronizado = false,
             eliminado = false
         )
+
+        if (!hayConexionInternet()) {
+            onExito()
+            return
+        }
 
         db.collection("contactos").document(id)
             .update(
@@ -751,6 +869,12 @@ class TechCorpRepository(
         }
 
         localDb?.marcarContactoEliminadoLocal(id)
+        fotosPorComentarioIdCache.remove(id)
+
+        if (!hayConexionInternet()) {
+            onExito()
+            return
+        }
 
         db.collection("contactos").document(id)
             .delete()
@@ -773,6 +897,7 @@ class TechCorpRepository(
         val locales = obtenerContactosLocales()
         if (locales.isNotEmpty()) {
             onCambio(locales)
+            cargarFotosUsuariosParaComentarios(locales, onCambio)
         }
 
         return db.collection("contactos")
@@ -787,12 +912,19 @@ class TechCorpRepository(
                 val pendientesIds = localDb?.obtenerContactosPendientesSync()?.map { it.id }.orEmpty().toSet()
                 snapshot.documents.forEach { doc ->
                     val id = doc.id
+                    val uidDoc = doc.getString("uid") ?: ""
+                    val correoDoc = doc.getString("correo") ?: ""
+                    val fotoDoc = doc.getString("fotoBase64") ?: ""
+                    if (fotoDoc.isNotBlank()) {
+                        fotosPorComentarioIdCache[id] = fotoDoc
+                        registrarFotoUsuarioEnCache(uidDoc, correoDoc, fotoDoc)
+                    }
                     if (id !in pendientesIds) {
                         localDb?.guardarOActualizarContactoLocal(
                             id = id,
-                            uid = doc.getString("uid") ?: "",
+                            uid = uidDoc,
                             nombre = doc.getString("nombre") ?: "Cliente",
-                            correo = doc.getString("correo") ?: "",
+                            correo = correoDoc,
                             telefono = doc.getString("telefono") ?: "",
                             servicio = doc.getString("servicio") ?: "Consultoría TI",
                             mensaje = doc.getString("mensaje") ?: "",
@@ -804,21 +936,26 @@ class TechCorpRepository(
                 }
                 val combinados = obtenerContactosLocales().ifEmpty {
                     snapshot.documents.map { doc ->
+                        val uidDoc = doc.getString("uid") ?: ""
+                        val correoDoc = doc.getString("correo") ?: ""
+                        val fotoDoc = doc.getString("fotoBase64") ?: ""
                         RegistroContactoItem(
                             id = doc.id,
-                            uid = doc.getString("uid") ?: "",
+                            uid = uidDoc,
                             nombre = doc.getString("nombre") ?: "Cliente",
-                            correo = doc.getString("correo") ?: "",
+                            correo = correoDoc,
                             servicio = doc.getString("servicio") ?: "Consultoría TI",
-                            mensaje = doc.getString("mensaje") ?: ""
+                            mensaje = doc.getString("mensaje") ?: "",
+                            fotoBase64 = resolverFotoAutorActual(uidDoc, correoDoc, fotoDoc)
                         )
                     }
                 }
                 onCambio(combinados)
+                cargarFotosUsuariosParaComentarios(combinados, onCambio)
             }
     }
 
-    // ==================== SALARIOS OFFLINE-FIRST (SQLITE + FIRESTORE) ====================
+    // ==================== SALARIOS ====================
 
     fun obtenerSalariosLocales(): List<RegistroSalarioItem> {
         return try {
@@ -839,6 +976,11 @@ class TechCorpRepository(
         onSincronizadoNube: (List<RegistroSalarioItem>) -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        if (!hayConexionInternet()) {
+            onError("Sin conexión a internet: no es posible registrar un nuevo salario.")
+            return
+        }
+
         val uidActual = obtenerUidActivo().ifBlank { "anonimo" }
         val idUnico = UUID.randomUUID().toString()
         val item = RegistroSalarioItem(
@@ -850,9 +992,6 @@ class TechCorpRepository(
             salarioNeto = salarioNeto,
             sincronizado = false
         )
-
-        localDb?.guardarOActualizarSalario(item, montoDescuento, uidActual, sincronizado = false)
-        onGuardadoLocal(obtenerSalariosLocales())
 
         val registro = hashMapOf(
             "trabajador" to trabajador,
@@ -868,13 +1007,12 @@ class TechCorpRepository(
         db.collection("salarios").document(idUnico)
             .set(registro)
             .addOnSuccessListener {
-                localDb?.marcarComoSincronizado(idUnico)
+                localDb?.guardarOActualizarSalario(item.copy(sincronizado = true), montoDescuento, uidActual, sincronizado = true)
+                onGuardadoLocal(obtenerSalariosLocales())
                 onSincronizadoNube(obtenerSalariosLocales())
             }
             .addOnFailureListener { e ->
-                if (localDb == null) {
-                    onError(formatearErrorFirebase(e, 503, "Guardar salario"))
-                }
+                onError(formatearErrorFirebase(e, 503, "Guardar salario"))
             }
     }
 
@@ -888,7 +1026,7 @@ class TechCorpRepository(
         } catch (_: Exception) {
             emptyList()
         }
-        if (pendientes.isEmpty()) {
+        if (pendientes.isEmpty() || !hayConexionInternet()) {
             onTerminado(obtenerSalariosLocales(), 0)
             return
         }
@@ -940,6 +1078,7 @@ class TechCorpRepository(
     }
 
     fun sincronizarTodoOffline() {
+        if (!hayConexionInternet()) return
         sincronizarSalariosPendientes()
         val dbLocal = localDb
         if (dbLocal != null) {
@@ -953,6 +1092,7 @@ class TechCorpRepository(
                     db.collection("contactos").document(rec.id).delete()
                         .addOnSuccessListener { dbLocal.eliminarContactoFisicoLocal(rec.id) }
                 } else {
+                    val fotoResuelta = resolverFotoAutorActual(rec.uid, rec.correo, fotosPorComentarioIdCache[rec.id].orEmpty())
                     val payload = hashMapOf(
                         "id" to rec.id,
                         "uid" to rec.uid,
@@ -961,6 +1101,7 @@ class TechCorpRepository(
                         "telefono" to rec.telefono,
                         "servicio" to rec.servicio,
                         "mensaje" to rec.mensaje,
+                        "fotoBase64" to fotoResuelta,
                         "estado" to rec.estado,
                         "fecha" to Timestamp.now()
                     )
@@ -1031,7 +1172,7 @@ class TechCorpRepository(
             }
     }
 
-    // ==================== COTIZACIONES OFFLINE-FIRST ====================
+    // ==================== COTIZACIONES / COMPRAS ====================
 
     fun obtenerCotizacionesLocales(): List<RegistroCotizacionItem> {
         return try { localDb?.obtenerCotizacionesLocales() ?: emptyList() } catch (_: Exception) { emptyList() }
@@ -1050,6 +1191,11 @@ class TechCorpRepository(
         onSincronizadoNube: (List<RegistroCotizacionItem>) -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        if (!hayConexionInternet()) {
+            onError("Sin conexión a internet: no es posible registrar una nueva compra o cotización.")
+            return
+        }
+
         val uidActual = obtenerUidActivo().ifBlank { "invitado" }
         val idUnico = UUID.randomUUID().toString()
         val item = RegistroCotizacionItem(
@@ -1064,10 +1210,8 @@ class TechCorpRepository(
             totalUsd = totalUsd,
             semanas = semanas,
             estado = "En evaluación",
-            sincronizado = false
+            sincronizado = true
         )
-        localDb?.guardarOActualizarCotizacion(item, sincronizado = false)
-        onGuardadoLocal(obtenerCotizacionesLocales())
 
         val payload = hashMapOf(
             "id" to idUnico,
@@ -1086,11 +1230,12 @@ class TechCorpRepository(
         db.collection("cotizaciones").document(idUnico)
             .set(payload)
             .addOnSuccessListener {
-                localDb?.marcarCotizacionSincronizada(idUnico)
+                localDb?.guardarOActualizarCotizacion(item, sincronizado = true)
+                onGuardadoLocal(obtenerCotizacionesLocales())
                 onSincronizadoNube(obtenerCotizacionesLocales())
             }
             .addOnFailureListener { e ->
-                if (localDb == null) onError(formatearErrorFirebase(e, 503, "Guardar cotización"))
+                onError(formatearErrorFirebase(e, 503, "Guardar cotización"))
             }
     }
 
@@ -1124,7 +1269,7 @@ class TechCorpRepository(
             }
     }
 
-    // ==================== TICKETS SOPORTE OFFLINE-FIRST ====================
+    // ==================== TICKETS SOPORTE ====================
 
     fun obtenerTicketsLocales(): List<RegistroTicketItem> {
         val uidActual = obtenerUidActivo()
@@ -1140,6 +1285,11 @@ class TechCorpRepository(
         onSincronizadoNube: (List<RegistroTicketItem>) -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        if (!hayConexionInternet()) {
+            onError("Sin conexión a internet: no es posible registrar un nuevo ticket.")
+            return
+        }
+
         val uidActual = obtenerUidActivo()
         if (uidActual.isBlank()) {
             onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Inicia sesión para crear un ticket"))
@@ -1154,10 +1304,8 @@ class TechCorpRepository(
             prioridad = prioridad,
             descripcion = descripcion,
             estado = "Abierto",
-            sincronizado = false
+            sincronizado = true
         )
-        localDb?.guardarOActualizarTicket(item, sincronizado = false)
-        onGuardadoLocal(obtenerTicketsLocales())
 
         val payload = hashMapOf(
             "id" to idUnico,
@@ -1172,11 +1320,12 @@ class TechCorpRepository(
         db.collection("tickets").document(idUnico)
             .set(payload)
             .addOnSuccessListener {
-                localDb?.marcarTicketSincronizado(idUnico)
+                localDb?.guardarOActualizarTicket(item, sincronizado = true)
+                onGuardadoLocal(obtenerTicketsLocales())
                 onSincronizadoNube(obtenerTicketsLocales())
             }
             .addOnFailureListener { e ->
-                if (localDb == null) onError(formatearErrorFirebase(e, 503, "Crear ticket"))
+                onError(formatearErrorFirebase(e, 503, "Crear ticket"))
             }
     }
 
@@ -1208,6 +1357,7 @@ class TechCorpRepository(
     }
 
     fun sincronizarCotizacionesYTicketsOffline() {
+        if (!hayConexionInternet()) return
         val dbLocal = localDb ?: return
         try {
             dbLocal.obtenerCotizacionesPendientesSync().forEach { item ->

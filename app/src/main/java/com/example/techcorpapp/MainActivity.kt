@@ -4,10 +4,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -69,18 +70,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.activityViewModels
 import com.example.techcorpapp.data.PerfilUsuarioData
 import com.example.techcorpapp.data.RegistroContactoItem
-import com.example.techcorpapp.data.RegistroSalarioItem
+import com.example.techcorpapp.data.TechCorpRemoteDataSource
 import com.example.techcorpapp.ui.theme.ParrafoStyle
 import com.example.techcorpapp.ui.theme.TechCorpAppTheme
 import com.example.techcorpapp.ui.theme.TituloStyle
 import com.example.techcorpapp.ui.viewmodel.TechCorpViewModel
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
+import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.rememberCameraPositionState
@@ -105,6 +111,64 @@ internal val TechAmberWarn = Color(0xFFFBBF24)
 private const val FOTO_PERFIL_PX = 256
 private const val WHATSAPP_NUMERO_E164 = "51987654321"
 private const val WHATSAPP_NUMERO_FORMATO = "+51 987 654 321"
+
+class ServiciosActivosFragment : Fragment() {
+    private val vm: TechCorpViewModel by activityViewModels()
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View = ComposeView(requireContext()).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent {
+            TechCorpAppTheme {
+                val state by vm.uiState.collectAsState()
+                val uidActivo = state.perfilUsuario?.uid
+                    ?.takeIf { it.isNotBlank() }
+                    ?: state.usuarioActual?.uid.orEmpty()
+                val nombreMostrar = state.perfilUsuario?.nombre
+                    ?.takeIf { it.isNotBlank() }
+                    ?: state.usuarioActual?.email.orEmpty().substringBefore("@")
+
+                VistaServiciosActivos(
+                    usuarioActualUid = uidActivo,
+                    nombreUsuario = nombreMostrar,
+                    onIrAAnulados = { vm.navegarA("Servicios Anulados") }
+                )
+            }
+        }
+    }
+}
+
+class ValoranosFragment : Fragment() {
+    private val vm: TechCorpViewModel by activityViewModels()
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View = ComposeView(requireContext()).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent {
+            TechCorpAppTheme {
+                val state by vm.uiState.collectAsState()
+                val uidActivo = state.perfilUsuario?.uid
+                    ?.takeIf { it.isNotBlank() }
+                    ?: state.usuarioActual?.uid.orEmpty()
+                val nombreMostrar = state.perfilUsuario?.nombre
+                    ?.takeIf { it.isNotBlank() }
+                    ?: state.usuarioActual?.email.orEmpty().substringBefore("@")
+
+                BloqueValoranosProduccion(
+                    usuarioActualUid = uidActivo,
+                    nombreUsuario = nombreMostrar,
+                    urlExternaValoracion = "https://play.google.com/store"
+                )
+            }
+        }
+    }
+}
 
 private fun uriABase64Redimensionado(context: android.content.Context, uri: Uri): String? {
     return try {
@@ -153,6 +217,12 @@ class MainActivity : AppCompatActivity() {
                     var eliminandoCuenta by remember { mutableStateOf(false) }
                     var containerMontado by remember { mutableStateOf(false) }
 
+                    var correoParaModalClave by remember { mutableStateOf("") }
+                    var errorCorreoModalClave by remember { mutableStateOf<String?>(null) }
+                    var estadoModalClave by remember { mutableStateOf("") }
+                    var exitoModalClave by remember { mutableStateOf(false) }
+                    var enviandoDesdeModalClave by remember { mutableStateOf(false) }
+
                     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                     val scope = rememberCoroutineScope()
 
@@ -174,10 +244,31 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
+                    LaunchedEffect(state.mostrarModalOlvideClave) {
+                        if (state.mostrarModalOlvideClave) {
+                            correoParaModalClave = state.correoSugeridoRecuperacion
+                            errorCorreoModalClave = null
+                            estadoModalClave = ""
+                            exitoModalClave = false
+                        }
+                    }
+
                     val estaLogueado = state.sesionIniciada || state.usuarioActual != null
                     val opcionesMenu = remember(estaLogueado) {
                         if (estaLogueado) {
-                            listOf("Inicio", "Nosotros", "Portafolio", "Cotizador", "Contactos", "Salarios", "Soporte", "Editar Perfil")
+                            listOf(
+                                "Inicio",
+                                "Nosotros",
+                                "Portafolio",
+                                "Cotizador",
+                                "Contactos",
+                                "Comprobantes",
+                                "Servicios Activos",
+                                "Servicios Anulados",
+                                "Soporte",
+                                "Valoranos",
+                                "Editar Perfil"
+                            )
                         } else {
                             listOf("Inicio", "Nosotros", "Login")
                         }
@@ -191,8 +282,11 @@ class MainActivity : AppCompatActivity() {
                             "Cotizador" to android.R.drawable.ic_menu_manage,
                             "Contactos" to android.R.drawable.ic_menu_send,
                             "Login" to android.R.drawable.ic_lock_idle_lock,
-                            "Salarios" to android.R.drawable.ic_menu_agenda,
+                            "Comprobantes" to android.R.drawable.ic_menu_agenda,
+                            "Servicios Activos" to android.R.drawable.ic_menu_recent_history,
+                            "Servicios Anulados" to android.R.drawable.ic_menu_delete,
                             "Soporte" to android.R.drawable.ic_menu_help,
+                            "Valoranos" to android.R.drawable.star_on,
                             "Editar Perfil" to android.R.drawable.ic_menu_edit
                         )
                     }
@@ -202,8 +296,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     LaunchedEffect(state.seccionActual, containerMontado, estaLogueado) {
-                        val actividadActiva = !isFinishing &&
-                                (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !isDestroyed)
+                        val actividadActiva = !isFinishing && !isDestroyed
                         if (containerMontado && actividadActiva && findViewById<View>(R.id.fragment_container_view) != null) {
                             val seccionResuelta = when {
                                 state.seccionActual == "Login" && estaLogueado -> {
@@ -224,8 +317,11 @@ class MainActivity : AppCompatActivity() {
                                 "Cotizador" -> CotizadorFragment()
                                 "Contactos" -> ContactosFragment()
                                 "Login" -> LoginFragment()
-                                "Salarios" -> SalarioFragment()
+                                "Comprobantes" -> ComprobantesFragment()
+                                "Servicios Activos" -> ServiciosActivosFragment()
+                                "Servicios Anulados" -> ServiciosAnuladosFragment()
                                 "Soporte" -> SoporteFragment()
+                                "Valoranos" -> ValoranosFragment()
                                 "Editar Perfil" -> EditarPerfilFragment()
                                 else -> InicioFragment()
                             }
@@ -238,6 +334,99 @@ class MainActivity : AppCompatActivity() {
                             } catch (_: Exception) {
                             }
                         }
+                    }
+
+                    if (state.mostrarModalOlvideClave) {
+                        AlertDialog(
+                            onDismissRequest = {
+                                if (!enviandoDesdeModalClave) {
+                                    vm.cerrarModalOlvideClave()
+                                }
+                            },
+                            containerColor = TechSurfaceDark,
+                            titleContentColor = Color.White,
+                            textContentColor = TechTextLight,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.border(
+                                BorderStroke(1.5.dp, TechAmberWarn),
+                                RoundedCornerShape(16.dp)
+                            ),
+                            title = {
+                                Text(
+                                    text = "¿Olvidaste tu contraseña?",
+                                    style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                                    color = TechAmberWarn
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = state.mensajeModalOlvideClave.ifBlank {
+                                            "Llevas 4 de 5 intentos. ¿Olvidaste tu contraseña? Confirma o escribe tu correo para enviarte el enlace de restablecimiento."
+                                        },
+                                        style = ParrafoStyle.copy(fontSize = 15.sp, lineHeight = 21.sp),
+                                        color = TechTextLight
+                                    )
+                                    CampoMaterialTech(
+                                        valor = correoParaModalClave,
+                                        onValorChange = {
+                                            correoParaModalClave = it
+                                            errorCorreoModalClave = null
+                                            estadoModalClave = ""
+                                        },
+                                        etiqueta = "Correo electrónico *",
+                                        icono = Icons.Outlined.Email,
+                                        errorTexto = errorCorreoModalClave,
+                                        keyboardType = KeyboardType.Email
+                                    )
+                                    if (estadoModalClave.isNotBlank()) {
+                                        Text(
+                                            text = estadoModalClave,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (exitoModalClave) TechSuccessGreen else TechErrorRed
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        estadoModalClave = ""
+                                        vm.irARecuperarPasswordDesdeModal(
+                                            correoActualCampo = correoParaModalClave,
+                                            onErrorCorreo = { err -> errorCorreoModalClave = err },
+                                            onEstadoCarga = { enviandoDesdeModalClave = it },
+                                            onResultado = { ok, msg ->
+                                                exitoModalClave = ok
+                                                estadoModalClave = msg
+                                            }
+                                        )
+                                    },
+                                    enabled = !enviandoDesdeModalClave,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+                                ) {
+                                    if (enviandoDesdeModalClave) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Text("Restablecer y enviar", fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { vm.cerrarModalOlvideClave() },
+                                    enabled = !enviandoDesdeModalClave
+                                ) {
+                                    Text("Cancelar", color = TechTextMuted)
+                                }
+                            }
+                        )
                     }
 
                     if (mostrarModalEliminarCuenta) {
@@ -848,6 +1037,43 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContentView(rootComposeView)
+    }
+}
+
+@Composable
+internal fun AvatarEstiloFacebook(
+    fotoBase64: String,
+    descripcion: String,
+    tamanoDp: Int = 44,
+    bordeColor: Color = TechCyanAccent
+) {
+    val bitmap = remember(fotoBase64) { base64AImageBitmap(fotoBase64) }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = descripcion,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(tamanoDp.dp)
+                .clip(CircleShape)
+                .border(BorderStroke(1.5.dp, bordeColor), CircleShape)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(tamanoDp.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF272442))
+                .border(BorderStroke(1.2.dp, TechPurpleGlow.copy(alpha = 0.65f)), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Person,
+                contentDescription = descripcion,
+                tint = TechTextLight,
+                modifier = Modifier.size((tamanoDp * 0.58f).dp)
+            )
+        }
     }
 }
 
@@ -1493,13 +1719,24 @@ fun VistaInicio(
     val context = LocalContext.current
     var avisoCanal by remember { mutableStateOf("") }
 
+    val nombreCompletoMostrar = remember(perfilUsuario?.nombre, perfilUsuario?.usuario, correoUsuario) {
+        perfilUsuario?.nombre?.trim()?.takeIf { it.isNotBlank() }
+            ?: perfilUsuario?.usuario?.trim()?.takeIf { it.isNotBlank() }
+            ?: correoUsuario.orEmpty().substringBefore("@")
+    }
+
+    val usuarioMostrar = remember(perfilUsuario?.usuario, perfilUsuario?.nombre, correoUsuario) {
+        perfilUsuario?.usuario?.trim()?.takeIf { it.isNotBlank() }
+            ?: perfilUsuario?.nombre?.trim()?.replace(" ", "")?.takeIf { it.isNotBlank() }
+            ?: correoUsuario.orEmpty().substringBefore("@")
+    }
+
     ContenedorSeccionEstilizado(
         titulo = "Bienvenido a TechCorp",
         subtitulo = "TRANSFORMACIÓN DIGITAL & INGENIERÍA TI",
         mostrarLogo = true
     ) {
         if (correoUsuario != null) {
-            val etiquetaUsuario = perfilUsuario?.usuario?.takeIf { it.isNotBlank() } ?: correoUsuario.substringBefore("@")
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1509,22 +1746,31 @@ fun VistaInicio(
                 border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.55f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.VerifiedUser,
                         contentDescription = "Sesión activa",
                         tint = TechSuccessGreen,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "@$etiquetaUsuario • $correoUsuario",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE0F2FE)
-                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = nombreCompletoMostrar,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "@$usuarioMostrar",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFE0F2FE)
+                        )
+                    }
                 }
             }
         }
@@ -1582,7 +1828,7 @@ fun VistaInicio(
             indice = 2,
             categoria = "MOVILIDAD CORPORATIVA",
             titulo = "Aplicaciones Nativas Android en Kotlin",
-            descripcion = "Creamos apps móviles rápidas e intuitivas con geolocalización, gestión de planillas, formularios validados y experiencia Material Design.",
+            descripcion = "Creamos apps móviles rápidas e intuitivas con geolocalización, gestión de comprobantes, formularios validados y experiencia Material Design.",
             alcance = "Incluye: Kotlin & Compose • Google Maps SDK • Autenticación y control de accesos",
             icono = Icons.Outlined.Smartphone
         )
@@ -1655,7 +1901,7 @@ fun VistaInicio(
                         .clickable {
                             avisoCanal = ""
                             try {
-                                val uri = Uri.parse("https://wa.me/$WHATSAPP_NUMERO_E164?text=${Uri.encode("Hola TechCorp, deseo información sobre transformación digital.")}")
+                                val uri = "https://wa.me/$WHATSAPP_NUMERO_E164?text=${Uri.encode("Hola TechCorp, deseo información sobre transformación digital.")}".toUri()
                                 val intent = Intent(Intent.ACTION_VIEW, uri)
                                 context.startActivity(intent)
                             } catch (_: Exception) {
@@ -1791,14 +2037,14 @@ fun VistaInicio(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Button(
-                    onClick = { onNavegar("Salarios") },
+                    onClick = { onNavegar("Comprobantes") },
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    Text("Planilla", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Comprobantes", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 OutlinedButton(
                     onClick = { onNavegar("Contactos") },
@@ -1818,9 +2064,51 @@ fun VistaInicio(
 @Composable
 fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
     val context = LocalContext.current
+    val remoteSource = remember { TechCorpRemoteDataSource() }
     val ubicacionEmpresa = remember { LatLng(-12.0665, -77.0485) }
     val cameraPositionState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(ubicacionEmpresa, 15.5f)
+    }
+
+    var direccionConsultaGeo by remember { mutableStateOf("Av. Brasil 790, Breña, Lima") }
+    var infoGeoTexto by remember { mutableStateOf("Sede Principal Breña • Geocodificación y distancia listas") }
+    var modoMapaIdx by remember { mutableIntStateOf(0) } // 0 = Normal, 1 = Satélite, 2 = Oscuro
+
+    val estiloMapaOscuro = remember {
+        MapStyleOptions(
+            """
+            [
+              {"elementType":"geometry","stylers":[{"color":"#1d2c4d"}]},
+              {"elementType":"labels.text.fill","stylers":[{"color":"#8ec3b9"}]},
+              {"elementType":"labels.text.stroke","stylers":[{"color":"#1a3646"}]},
+              {"featureType":"road","elementType":"geometry","stylers":[{"color":"#304a7d"}]},
+              {"featureType":"water","elementType":"geometry","stylers":[{"color":"#0e1626"}]}
+            ]
+            """.trimIndent()
+        )
+    }
+
+    val propiedadesMapa = remember(modoMapaIdx) {
+        when (modoMapaIdx) {
+            1 -> MapProperties(mapType = MapType.SATELLITE, mapStyleOptions = null)
+            2 -> MapProperties(mapType = MapType.NORMAL, mapStyleOptions = estiloMapaOscuro)
+            else -> MapProperties(mapType = MapType.NORMAL, mapStyleOptions = null)
+        }
+    }
+
+    val etiquetaModoMapa = when (modoMapaIdx) {
+        1 -> "Satélite"
+        2 -> "Oscuro"
+        else -> "Normal"
+    }
+
+    LaunchedEffect(direccionConsultaGeo) {
+        if (direccionConsultaGeo.trim().length >= 5) {
+            val res = remoteSource.geocodificarDireccionYDistancia(direccionConsultaGeo.trim())
+            if (res.isSuccess && res.data != null) {
+                infoGeoTexto = "${res.data.direccionFormateada} • ${"%.2f".format(res.data.distanciaDesdeBrenaKm)} km desde sede Breña"
+            }
+        }
     }
 
     val valores = remember {
@@ -1829,6 +2117,14 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
             Triple("Seguridad", "Cifrado, control de roles y trazabilidad total.", Icons.Outlined.Security),
             Triple("Continuidad", "Operación offline-first sin pérdida de datos.", Icons.Outlined.CloudDone),
             Triple("Agilidad", "Entregas iterativas con métricas verificables.", Icons.Outlined.Speed)
+        )
+    }
+
+    val hitos = remember {
+        listOf(
+            Triple("2022", "Fundación en Lima", "Nacimiento de TechCorp enfocado en digitalización operativa y soporte técnico."),
+            Triple("2024", "Arquitectura Cloud + Local", "Integración de sincronización híbrida, facturación y geolocalización."),
+            Triple("2026", "Suite Empresarial v1.0", "Cotizador en tiempo real, PDFs electrónicos, cronómetros por servicio y SLA.")
         )
     }
 
@@ -1846,44 +2142,46 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = TechSurfaceDark,
-            border = BorderStroke(1.2.dp, TechCyanAccent.copy(alpha = 0.6f))
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF1A1636),
+            border = BorderStroke(
+                1.4.dp,
+                Brush.linearGradient(listOf(TechCyanAccent, TechPurpleGlow))
+            )
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "INGENIERÍA TI // LIMA, PERÚ",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp,
-                        color = TechCyanAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = TechCardDark,
-                        border = BorderStroke(1.dp, TechSuccessGreen.copy(alpha = 0.7f))
+                        shape = RoundedCornerShape(20.dp),
+                        color = TechCyanAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, TechCyanAccent)
                     ) {
                         Text(
-                            text = "ISO / TI READY",
+                            text = "INGENIERÍA TI // LIMA, PERÚ",
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TechCyanAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = TechSuccessGreen.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, TechSuccessGreen)
+                    ) {
+                        Text(
+                            text = "PRODUCCIÓN",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             color = TechSuccessGreen,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Impulsamos la evolución digital de empresas en Latinoamérica",
                     fontSize = 20.sp,
@@ -1891,11 +2189,10 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White
                 )
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "En TechCorp combinamos desarrollo móvil nativo, plataformas web y sincronización en la nube para construir sistemas robustos listos para producción.",
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
+                    text = "En TechCorp combinamos desarrollo móvil nativo, plataformas web y sincronización en la nube para construir sistemas robustos listos para producción y defensa técnica.",
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
                     color = TechTextMuted
                 )
             }
@@ -1910,11 +2207,11 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
             listOf(
                 "+120" to "Proyectos TI",
                 "99.9%" to "Uptime Cloud",
-                "24/7" to "Soporte SLA"
+                "10d" to "Purga Anulados"
             ).forEach { (valor, etiqueta) ->
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = TechSurfaceDark,
                     border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.55f))
                 ) {
@@ -1924,7 +2221,7 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
                     ) {
                         Text(
                             text = valor,
-                            fontSize = 20.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TechCyanAccent
                         )
@@ -1957,7 +2254,7 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Proveer sistemas tecnológicos seguros, escalables y eficientes que optimicen la operación y aceleren el crecimiento de nuestros clientes a nivel global.",
-                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 23.sp),
+                    style = ParrafoStyle.copy(fontSize = 15.sp, lineHeight = 22.sp),
                     color = TechTextLight
                 )
             }
@@ -1980,17 +2277,58 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Ser reconocidos internacionalmente como referentes en innovación digital, arquitectura móvil-cloud y calidad de ingeniería de software.",
-                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 23.sp),
+                    style = ParrafoStyle.copy(fontSize = 15.sp, lineHeight = 22.sp),
                     color = TechTextLight
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Evolución y Hitos",
+            style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+            color = Color(0xFFD8B4FE)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        hitos.forEach { (anio, tituloHito, descHito) ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = TechSurfaceDark,
+                border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.4f))
+            ) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = TechPurplePrimary.copy(alpha = 0.3f),
+                        border = BorderStroke(1.dp, TechCyanAccent)
+                    ) {
+                        Text(
+                            text = anio,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TechCyanAccent,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(tituloHito, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(descHito, fontSize = 13.sp, lineHeight = 18.sp, color = TechTextMuted)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         Text(
             text = "Pilares de Ingeniería",
-            style = TituloStyle.copy(fontSize = 21.sp, lineHeight = 27.sp),
+            style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
             color = Color(0xFFD8B4FE)
         )
         Spacer(modifier = Modifier.height(10.dp))
@@ -2024,7 +2362,7 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
 
         Text(
             text = "Equipo de Arquitectura",
-            style = TituloStyle.copy(fontSize = 21.sp, lineHeight = 27.sp),
+            style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
             color = Color(0xFFD8B4FE)
         )
         Spacer(modifier = Modifier.height(10.dp))
@@ -2076,35 +2414,49 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Sede Corporativa",
-                    style = TituloStyle.copy(fontSize = 21.sp, lineHeight = 27.sp),
+                    text = "Sede Corporativa & Ubicación",
+                    style = TituloStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
                     color = Color(0xFFD8B4FE)
                 )
                 Text(
                     text = "Av. Brasil / Breña — Lima, Perú",
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     color = TechTextMuted
                 )
             }
             OutlinedButton(
-                onClick = {
-                    try {
-                        val uri = Uri.parse("geo:-12.0665,-77.0485?q=-12.0665,-77.0485(TechCorp+Lima)")
-                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Exception) {
-                    }
-                },
+                onClick = { modoMapaIdx = (modoMapaIdx + 1) % 3 },
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.2.dp, TechCyanAccent),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                border = BorderStroke(1.dp, TechCyanAccent),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                Icon(Icons.Outlined.NearMe, contentDescription = null, tint = TechCyanAccent, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Cómo llegar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+                Text(
+                    text = "Modo: $etiquetaModoMapa",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TechCyanAccent
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        CampoMaterialTech(
+            valor = direccionConsultaGeo,
+            onValorChange = { direccionConsultaGeo = it },
+            etiqueta = "Calcular distancia desde sede Breña",
+            icono = Icons.Outlined.MyLocation
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = infoGeoTexto,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TechSuccessGreen
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         Box(
             modifier = Modifier
@@ -2115,7 +2467,8 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
         ) {
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState
+                cameraPositionState = cameraPositionState,
+                properties = propiedadesMapa
             ) {
                 Marker(
                     state = MarkerState(position = ubicacionEmpresa),
@@ -2125,7 +2478,26 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+            onClick = {
+                try {
+                    val uri = "geo:-12.0665,-77.0485?q=-12.0665,-77.0485(TechCorp+Lima)".toUri()
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: Exception) {
+                }
+            },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.2.dp, TechCyanAccent),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Outlined.NearMe, contentDescription = null, tint = TechCyanAccent, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Abrir Ruta en Google Maps", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         Button(
             onClick = { onNavegar("Portafolio") },
@@ -2551,65 +2923,94 @@ fun VistaContactos(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp),
-                    shape = RoundedCornerShape(10.dp),
+                        .padding(bottom = 12.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = TechSurfaceDark,
                     border = BorderStroke(
                         1.dp,
-                        if (esPropio) TechCyanAccent.copy(alpha = 0.7f) else TechPurpleGlow.copy(alpha = 0.35f)
+                        if (esPropio) TechCyanAccent.copy(alpha = 0.75f) else TechPurpleGlow.copy(alpha = 0.35f)
                     )
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
                         ) {
+                            AvatarEstiloFacebook(
+                                fotoBase64 = item.fotoBase64,
+                                descripcion = "Foto de ${item.nombre}",
+                                tamanoDp = 44,
+                                bordeColor = if (esPropio) TechSuccessGreen else TechCyanAccent
+                            )
+
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${item.nombre} • ${item.servicio}",
+                                    text = item.nombre,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = item.servicio,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TechCyanAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (esPropio) "Tu comentario • ${item.correo}" else item.correo,
                                     fontSize = 12.sp,
-                                    color = if (esPropio) TechSuccessGreen else TechCyanAccent
+                                    color = if (esPropio) TechSuccessGreen else TechTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+
                             if (esPropio) {
-                                Row {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     IconButton(
                                         onClick = {
                                             servicioEdit = item.servicio
                                             mensajeEdit = item.mensaje
                                             errorMensajeEdit = null
                                             comentarioEditando = item
-                                        }
+                                        },
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Edit,
                                             contentDescription = "Editar comentario",
                                             tint = TechCyanAccent,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                     IconButton(
-                                        onClick = { comentarioEliminando = item }
+                                        onClick = { comentarioEliminando = item },
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Delete,
                                             contentDescription = "Eliminar comentario",
                                             tint = TechErrorRed,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
                             }
                         }
+
                         if (item.mensaje.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.2f))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = item.mensaje,
                                 fontSize = 14.sp,
@@ -3374,236 +3775,6 @@ fun VistaEditarPerfil(
                     color = if (exitoPerfil) TechSuccessGreen else TechErrorRed,
                     modifier = Modifier.padding(14.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun VistaSalario(
-    vm: TechCorpViewModel,
-    recienteLogin: Boolean = false,
-    historialSalarios: List<RegistroSalarioItem> = emptyList()
-) {
-    var trabajador by remember { mutableStateOf("") }
-    var cargo by remember { mutableStateOf("") }
-    var sueldoBase by remember { mutableStateOf("") }
-    var descuentoLey by remember { mutableStateOf("13") }
-
-    var errorTrabajador by remember { mutableStateOf<String?>(null) }
-    var errorSueldo by remember { mutableStateOf<String?>(null) }
-    var errorDescuento by remember { mutableStateOf<String?>(null) }
-
-    var calculando by remember { mutableStateOf(false) }
-    var resultadoCalculo by remember { mutableStateOf("") }
-    var avisoSync by remember { mutableStateOf("") }
-
-    ContenedorSeccionEstilizado(
-        titulo = "Control de Salarios",
-        subtitulo = if (recienteLogin) "OFFLINE-FIRST // SQLITE + FIRESTORE" else "CÁLCULO DE SALARIO NETO // TECHCORP"
-    ) {
-        if (recienteLogin) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF2E1065),
-                border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.6f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Persistencia SQLite + Cloud Firestore",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3E8FF),
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = {
-                            vm.sincronizarSalariosOffline { msg -> avisoSync = msg }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Sync,
-                            contentDescription = "Sincronizar",
-                            tint = TechCyanAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sync", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
-                    }
-                }
-            }
-        }
-
-        if (avisoSync.isNotEmpty()) {
-            Text(
-                text = avisoSync,
-                fontSize = 13.sp,
-                color = TechCyanAccent,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-        }
-
-        CampoMaterialTech(
-            valor = trabajador,
-            onValorChange = { trabajador = it; errorTrabajador = null },
-            etiqueta = "Nombre del trabajador *",
-            icono = Icons.Outlined.Person,
-            errorTexto = errorTrabajador
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-
-        CampoMaterialTech(
-            valor = cargo,
-            onValorChange = { cargo = it },
-            etiqueta = "Cargo / Especialidad (ej. Arquitecto Cloud)",
-            icono = Icons.Outlined.WorkOutline
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-
-        CampoMaterialTech(
-            valor = sueldoBase,
-            onValorChange = { sueldoBase = it; errorSueldo = null },
-            etiqueta = "Sueldo base (S/.) *",
-            icono = Icons.Outlined.Payments,
-            errorTexto = errorSueldo,
-            keyboardType = KeyboardType.Decimal
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-
-        CampoMaterialTech(
-            valor = descuentoLey,
-            onValorChange = { descuentoLey = it; errorDescuento = null },
-            etiqueta = "Descuento de ley (%) *",
-            icono = Icons.Outlined.Percent,
-            errorTexto = errorDescuento,
-            keyboardType = KeyboardType.Decimal
-        )
-        Spacer(modifier = Modifier.height(22.dp))
-
-        Button(
-            onClick = {
-                resultadoCalculo = ""
-                avisoSync = ""
-                vm.calcularYGuardarSalario(
-                    trabajador = trabajador,
-                    cargo = cargo,
-                    sueldoBaseStr = sueldoBase,
-                    descuentoStr = descuentoLey,
-                    onErrorCampos = { eT, eB, eD ->
-                        errorTrabajador = eT
-                        errorSueldo = eB
-                        errorDescuento = eD
-                    },
-                    onEstadoCarga = { calculando = it },
-                    onResultado = { resumen ->
-                        resultadoCalculo = resumen
-                        trabajador = ""
-                        cargo = ""
-                        sueldoBase = ""
-                    }
-                )
-            },
-            enabled = !calculando,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
-        ) {
-            if (calculando) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
-            } else {
-                Text(
-                    text = "Calcular y Registrar Salario",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp,
-                    color = Color.White
-                )
-            }
-        }
-
-        if (resultadoCalculo.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(18.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF064E3B).copy(alpha = 0.45f),
-                border = BorderStroke(1.2.dp, TechSuccessGreen)
-            ) {
-                Text(
-                    text = resultadoCalculo,
-                    style = ParrafoStyle.copy(fontSize = 18.sp, lineHeight = 26.sp),
-                    color = Color.White,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
-        }
-
-        if (historialSalarios.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(24.dp))
-            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.35f))
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "Planilla Reciente (SQLite + Firestore)",
-                style = TituloStyle.copy(fontSize = 19.sp, lineHeight = 24.sp),
-                color = TechCyanAccent
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            historialSalarios.forEach { item ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = TechSurfaceDark,
-                    border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.trabajador,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "${item.cargo} • Base: S/. ${"%.2f".format(item.sueldoBase)}",
-                                fontSize = 13.sp,
-                                color = TechTextMuted
-                            )
-                            Text(
-                                text = if (item.sincronizado) "☁ Sincronizado en nube" else "💾 Guardado local (pendiente sync)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (item.sincronizado) TechCyanAccent else TechAmberWarn
-                            )
-                        }
-                        Text(
-                            text = "S/. ${"%.2f".format(item.salarioNeto)}",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TechSuccessGreen
-                        )
-                    }
-                }
             }
         }
     }

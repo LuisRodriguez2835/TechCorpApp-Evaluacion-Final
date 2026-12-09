@@ -1,8 +1,24 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     id("com.google.gms.google-services")
 }
+
+val localProps = Properties().apply {
+    val archivoLocal = rootProject.file("local.properties")
+    if (archivoLocal.exists()) {
+        archivoLocal.inputStream().use { load(it) }
+    }
+}
+
+val sunatApiToken: String = (
+        providers.gradleProperty("SUNAT_API_TOKEN").orNull
+            ?: localProps.getProperty("SUNAT_API_TOKEN")
+            ?: System.getenv("SUNAT_API_TOKEN")
+            ?: ""
+        ).trim().replace("\"", "\\\"")
 
 android {
     namespace = "com.example.techcorpapp"
@@ -16,6 +32,7 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SUNAT_API_TOKEN", "\"$sunatApiToken\"")
     }
 
     buildTypes {
@@ -26,12 +43,15 @@ android {
             }
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -47,7 +67,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.2.1")
     implementation("androidx.navigation:navigation-fragment-ktx:2.8.9")

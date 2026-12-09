@@ -1,3 +1,5 @@
+@file:Suppress("SpellCheckingInspection", "Typo")
+
 package com.example.techcorpapp
 
 import androidx.compose.animation.animateColorAsState
@@ -14,26 +16,66 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Message
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.techcorpapp.data.EstadoConsultaSunat
 import com.example.techcorpapp.data.RegistroCotizacionItem
 import com.example.techcorpapp.data.RegistroTicketItem
-import com.example.techcorpapp.ui.theme.ParrafoStyle
+import com.example.techcorpapp.data.SunatConsultaService
 import com.example.techcorpapp.ui.theme.TituloStyle
 import com.example.techcorpapp.ui.viewmodel.TechCorpViewModel
+import kotlinx.coroutines.delay
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+
+private fun validarDniCotizacion(dni: String): String? {
+    val limpio = dni.trim()
+    return when {
+        limpio.length != 8 || !limpio.all { it.isDigit() } ->
+            "El DNI debe tener exactamente 8 dígitos numéricos."
+        limpio.toSet().size == 1 ->
+            "Ingresa un DNI válido (no todos iguales)."
+        else -> null
+    }
+}
+
+private fun validarRucCotizacion(ruc: String): String? {
+    val limpio = ruc.trim()
+    val prefijosValidos = listOf("10", "15", "16", "17", "20")
+    return when {
+        limpio.length != 11 || !limpio.all { it.isDigit() } ->
+            "El RUC debe tener exactamente 11 dígitos numéricos."
+        limpio.toSet().size == 1 ->
+            "Ingresa un RUC válido."
+        prefijosValidos.none { limpio.startsWith(it) } ->
+            "El RUC debe iniciar con 10, 15, 16, 17 o 20."
+        else -> null
+    }
+}
+
+private fun slaMillisPorPrioridad(prioridad: String): Long {
+    return when (prioridad) {
+        "Crítica" -> TimeUnit.HOURS.toMillis(2)
+        "Alta" -> TimeUnit.HOURS.toMillis(6)
+        "Media" -> TimeUnit.HOURS.toMillis(24)
+        else -> TimeUnit.HOURS.toMillis(48)
+    }
+}
 
 // ==================== 1. COTIZADOR SAAS ====================
 
@@ -43,7 +85,8 @@ fun VistaCotizador(
     tasaUsdPorPen: Double?,
     correoInicial: String,
     nombreInicial: String,
-    historial: List<RegistroCotizacionItem>
+    historial: List<RegistroCotizacionItem>,
+    usuarioActualUid: String = ""
 ) {
     val soluciones = listOf(
         Triple("Web Corporativa", 2800.0, 3),
@@ -75,12 +118,317 @@ fun VistaCotizador(
     var aviso by remember { mutableStateOf("") }
     var avisoOk by remember { mutableStateOf(false) }
 
+    var cotizacionVistaPrevia by remember { mutableStateOf<RegistroCotizacionItem?>(null) }
+    var cotizacionParaComprobante by remember { mutableStateOf<RegistroCotizacionItem?>(null) }
+    var tipoComprobanteModal by remember { mutableStateOf("Boleta") }
+    var docFiscalModal by remember { mutableStateOf("") }
+    var razonSocialModal by remember { mutableStateOf("") }
+    var direccionModal by remember { mutableStateOf("") }
+    var estadoConsultaModal by remember { mutableStateOf<EstadoConsultaSunat>(EstadoConsultaSunat.Inactivo) }
+    var errDocModal by remember { mutableStateOf<String?>(null) }
+    var errRazonModal by remember { mutableStateOf<String?>(null) }
+    var errDirModal by remember { mutableStateOf<String?>(null) }
+
     val extraPen = extras.filter { it.first in extrasSel }.sumOf { it.second }
     val extraSem = extras.filter { it.first in extrasSel }.sumOf { it.third }
     val totalPen = (solucionSel.second * alcanceSel.second) + extraPen
     val tasa = tasaUsdPorPen?.takeIf { it > 0.0 } ?: 0.27
     val totalUsd = totalPen * tasa
     val semanas = solucionSel.third + alcanceSel.third + extraSem
+
+    val cotizacionesUsuario = remember(historial, usuarioActualUid) {
+        if (usuarioActualUid.isBlank()) {
+            historial
+        } else {
+            historial.filter { it.uid == usuarioActualUid }
+        }
+    }
+
+    LaunchedEffect(docFiscalModal, tipoComprobanteModal, cotizacionParaComprobante) {
+        if (cotizacionParaComprobante == null) {
+            estadoConsultaModal = EstadoConsultaSunat.Inactivo
+            return@LaunchedEffect
+        }
+        val limpio = docFiscalModal.trim()
+        val esFactura = tipoComprobanteModal.equals("Factura", ignoreCase = true)
+        val largoEsperado = if (esFactura) 11 else 8
+
+        if (limpio.length != largoEsperado || !limpio.all { it.isDigit() }) {
+            estadoConsultaModal = EstadoConsultaSunat.Inactivo
+            return@LaunchedEffect
+        }
+
+        val errVal = if (esFactura) validarRucCotizacion(limpio) else validarDniCotizacion(limpio)
+        if (errVal != null) {
+            estadoConsultaModal = EstadoConsultaSunat.Error(errVal)
+            return@LaunchedEffect
+        }
+
+        if (!vm.tieneConexionInternet()) {
+            estadoConsultaModal = EstadoConsultaSunat.Error("Sin conexión para consultar; puedes escribirlo manualmente.")
+            return@LaunchedEffect
+        }
+
+        delay(350.milliseconds)
+        estadoConsultaModal = EstadoConsultaSunat.Cargando
+
+        val res = if (esFactura) {
+            SunatConsultaService.consultarRuc(limpio)
+        } else {
+            SunatConsultaService.consultarDni(limpio)
+        }
+
+        res.onSuccess { datos ->
+            if (datos.nombreORazonSocial.isNotBlank()) {
+                razonSocialModal = datos.nombreORazonSocial
+                errRazonModal = null
+            }
+            if (!datos.direccion.isNullOrBlank()) {
+                direccionModal = datos.direccion
+            } else if (direccionModal.isBlank()) {
+                direccionModal = "Breña, Lima, Perú"
+            }
+            errDirModal = null
+            estadoConsultaModal = EstadoConsultaSunat.Exito(datos)
+        }.onFailure { err ->
+            estadoConsultaModal = EstadoConsultaSunat.Error(
+                err.message ?: "No se pudo consultar el documento."
+            )
+        }
+    }
+
+    if (cotizacionVistaPrevia != null) {
+        val item = cotizacionVistaPrevia!!
+        val subtotal = item.totalPen / 1.18
+        val igv = item.totalPen - subtotal
+        val descripcionItem = "${item.tipoSolucion} (${item.alcance}) • ${item.modulos}"
+
+        AlertDialog(
+            onDismissRequest = { cotizacionVistaPrevia = null },
+            containerColor = TechSurfaceDark,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.border(BorderStroke(1.5.dp, TechCyanAccent), RoundedCornerShape(16.dp)),
+            title = {
+                Text(
+                    text = "Detalle del Servicio",
+                    style = TituloStyle.copy(fontSize = 19.sp),
+                    color = TechCyanAccent
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TechCardDark,
+                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = descripcionItem,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Tiempo estimado: ${item.semanas} semanas",
+                                fontSize = 12.sp,
+                                color = TechCyanAccent
+                            )
+                            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Subtotal:", fontSize = 13.sp, color = TechTextMuted)
+                                Text("S/. ${"%.2f".format(subtotal)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("IGV (18%):", fontSize = 13.sp, color = TechTextMuted)
+                                Text("S/. ${"%.2f".format(igv)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TechAmberWarn)
+                            }
+                            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Total con IGV:", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TechSuccessGreen)
+                                Text("S/. ${"%.2f".format(item.totalPen)}", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TechSuccessGreen)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { cotizacionVistaPrevia = null },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+                ) {
+                    Text("Cerrar", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        )
+    }
+
+    if (cotizacionParaComprobante != null) {
+        val item = cotizacionParaComprobante!!
+        val subtotal = item.totalPen / 1.18
+        val igv = item.totalPen - subtotal
+        val detalleServicio = "${item.tipoSolucion} (${item.alcance}) • ${item.modulos}"
+
+        AlertDialog(
+            onDismissRequest = { cotizacionParaComprobante = null },
+            containerColor = TechSurfaceDark,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.border(BorderStroke(1.5.dp, TechPurpleGlow), RoundedCornerShape(16.dp)),
+            title = {
+                Text(
+                    text = "Datos para Comprobante",
+                    style = TituloStyle.copy(fontSize = 19.sp),
+                    color = TechCyanAccent
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "$detalleServicio — S/. ${"%.2f".format(item.totalPen)}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Subtotal: S/. ${"%.2f".format(subtotal)} • IGV (18%): S/. ${"%.2f".format(igv)}",
+                        fontSize = 12.sp,
+                        color = TechTextMuted
+                    )
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Boleta", "Factura").forEach { tipo ->
+                            val sel = tipoComprobanteModal == tipo
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        tipoComprobanteModal = tipo
+                                        docFiscalModal = ""
+                                        razonSocialModal = ""
+                                        direccionModal = ""
+                                        errDocModal = null
+                                        errRazonModal = null
+                                        errDirModal = null
+                                        estadoConsultaModal = EstadoConsultaSunat.Inactivo
+                                    },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) TechPurplePrimary else TechCardDark,
+                                border = BorderStroke(1.dp, if (sel) TechCyanAccent else TechPurpleGlow.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = tipo,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    CampoMaterialTech(
+                        valor = docFiscalModal,
+                        onValorChange = { nuevo ->
+                            val maxLen = if (tipoComprobanteModal == "Factura") 11 else 8
+                            docFiscalModal = nuevo.filter { it.isDigit() }.take(maxLen)
+                            errDocModal = null
+                        },
+                        etiqueta = if (tipoComprobanteModal == "Factura") "RUC (11 dígitos) *" else "DNI (8 dígitos) *",
+                        icono = Icons.Outlined.Badge,
+                        errorTexto = errDocModal,
+                        keyboardType = KeyboardType.Number
+                    )
+
+                    when (val st = estadoConsultaModal) {
+                        is EstadoConsultaSunat.Cargando -> {
+                            Text(text = "Consultando datos...", fontSize = 12.sp, color = TechCyanAccent)
+                        }
+                        is EstadoConsultaSunat.Exito -> {
+                            val dirAviso = if (st.datos.direccion.isNullOrBlank()) " (sin dirección en padrón; editable)" else ""
+                            Text(
+                                text = "✓ Datos cargados$dirAviso",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TechSuccessGreen
+                            )
+                        }
+                        is EstadoConsultaSunat.Error -> {
+                            Text(text = st.mensaje, fontSize = 12.sp, color = TechAmberWarn)
+                        }
+                        EstadoConsultaSunat.Inactivo -> Unit
+                    }
+
+                    CampoMaterialTech(
+                        valor = razonSocialModal,
+                        onValorChange = { razonSocialModal = it; errRazonModal = null },
+                        etiqueta = if (tipoComprobanteModal == "Factura") "Razón Social *" else "Nombres y Apellidos *",
+                        icono = Icons.Outlined.Business,
+                        errorTexto = errRazonModal
+                    )
+
+                    CampoMaterialTech(
+                        valor = direccionModal,
+                        onValorChange = { direccionModal = it; errDirModal = null },
+                        etiqueta = "Dirección *",
+                        icono = Icons.Outlined.LocationOn,
+                        errorTexto = errDirModal
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val eDoc = if (tipoComprobanteModal == "Factura") {
+                            validarRucCotizacion(docFiscalModal)
+                        } else {
+                            validarDniCotizacion(docFiscalModal)
+                        }
+                        val eRaz = if (razonSocialModal.trim().length < 3) {
+                            "Ingresa el nombre o razón social (mín. 3 caracteres)."
+                        } else null
+                        val eDir = if (direccionModal.trim().length < 5) {
+                            "Ingresa una dirección válida."
+                        } else null
+
+                        errDocModal = eDoc
+                        errRazonModal = eRaz
+                        errDirModal = eDir
+                        if (eDoc != null || eRaz != null || eDir != null) return@Button
+
+                        ComprobantesPrefillStore.borradorPendiente = BorradorComprobanteCotizador(
+                            tipoComprobante = tipoComprobanteModal,
+                            documentoFiscal = docFiscalModal.trim(),
+                            cliente = razonSocialModal.trim(),
+                            direccion = direccionModal.trim(),
+                            servicioDetalle = detalleServicio,
+                            montoPen = item.totalPen,
+                            semanas = item.semanas
+                        )
+                        cotizacionParaComprobante = null
+                        vm.navegarA("Comprobantes")
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary)
+                ) {
+                    Text("Generar Documento", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { cotizacionParaComprobante = null }
+                ) {
+                    Text("Cerrar", color = TechTextMuted)
+                }
+            }
+        )
+    }
 
     ContenedorSeccionEstilizado(
         titulo = "Cotizador de Proyectos",
@@ -218,7 +566,10 @@ fun VistaCotizador(
                     semanas = semanas,
                     onErrorCampos = { eC, eM -> errCliente = eC; errCorreo = eM },
                     onEstadoCarga = { guardando = it },
-                    onResultado = { ok, msg -> avisoOk = ok; aviso = msg }
+                    onResultado = { ok, msg, _ ->
+                        avisoOk = ok
+                        aviso = if (ok) "Cotización guardada con éxito" else msg
+                    }
                 )
             },
             enabled = !guardando,
@@ -227,7 +578,7 @@ fun VistaCotizador(
             modifier = Modifier.fillMaxWidth().height(52.dp)
         ) {
             if (guardando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
-            else Text("Guardar y Enviar Cotización", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            else Text("Guardar Cotización", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
 
         if (aviso.isNotEmpty()) {
@@ -238,29 +589,115 @@ fun VistaCotizador(
                 color = if (avisoOk) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFF450A0A).copy(alpha = 0.6f),
                 border = BorderStroke(1.dp, if (avisoOk) TechSuccessGreen else TechErrorRed)
             ) {
-                Text(aviso, fontSize = 14.sp, color = if (avisoOk) TechSuccessGreen else TechErrorRed, modifier = Modifier.padding(12.dp))
+                Text(aviso, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (avisoOk) TechSuccessGreen else TechErrorRed, modifier = Modifier.padding(12.dp))
             }
         }
 
-        if (historial.isNotEmpty()) {
+        if (cotizacionesUsuario.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.35f))
             Spacer(Modifier.height(12.dp))
             Text("Historial de Cotizaciones", style = TituloStyle.copy(fontSize = 18.sp), color = TechCyanAccent)
             Spacer(Modifier.height(8.dp))
-            historial.forEach { c ->
+            cotizacionesUsuario.forEach { c ->
+                val estaActivado = c.estado.contains("activ", ignoreCase = true) ||
+                        c.estado.contains("emitid", ignoreCase = true)
+
                 Surface(
                     Modifier.fillMaxWidth().padding(bottom = 10.dp),
                     shape = RoundedCornerShape(10.dp),
                     color = TechSurfaceDark,
-                    border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.4f))
+                    border = BorderStroke(
+                        1.dp,
+                        if (estaActivado) TechSuccessGreen.copy(alpha = 0.7f) else TechPurpleGlow.copy(alpha = 0.4f)
+                    )
                 ) {
                     Column(Modifier.padding(12.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${c.tipoSolucion} (${c.alcance})", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            Text("S/. ${"%.0f".format(c.totalPen)}", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TechSuccessGreen)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${c.tipoSolucion} (${c.alcance})", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("S/. ${"%.2f".format(c.totalPen)}", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = TechSuccessGreen)
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { cotizacionVistaPrevia = c },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Visibility,
+                                        contentDescription = "Ver detalle del servicio",
+                                        tint = TechCyanAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        tipoComprobanteModal = "Boleta"
+                                        docFiscalModal = ""
+                                        razonSocialModal = ""
+                                        direccionModal = ""
+                                        errDocModal = null
+                                        errRazonModal = null
+                                        errDirModal = null
+                                        estadoConsultaModal = EstadoConsultaSunat.Inactivo
+                                        cotizacionParaComprobante = c
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
+                                        contentDescription = "Generar boleta o factura",
+                                        tint = TechSuccessGreen,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
-                        Text("${c.cliente} • ${c.semanas} sem • ${c.estado}", fontSize = 12.sp, color = TechTextMuted)
+
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (estaActivado) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = Color(0xFF064E3B).copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, TechSuccessGreen)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(TechSuccessGreen)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "ACTIVADO",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = TechSuccessGreen
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "${c.cliente} • ${c.semanas} sem • ${c.estado}",
+                                fontSize = 12.sp,
+                                color = TechTextMuted
+                            )
+                        }
                         Text(if (c.sincronizado) "☁ Sincronizado" else "💾 Guardado offline", fontSize = 11.sp, color = if (c.sincronizado) TechCyanAccent else TechAmberWarn)
                     }
                 }
@@ -410,6 +847,7 @@ fun VistaSoporte(
 ) {
     val categorias = listOf("Bug", "Infraestructura", "Mejora", "Facturación")
     val prioridades = listOf("Baja", "Media", "Alta", "Crítica")
+    val cicloEstados = listOf("Abierto", "En Atención", "Resuelto")
 
     var asunto by remember { mutableStateOf("") }
     var catSel by remember { mutableStateOf(categorias.first()) }
@@ -421,9 +859,30 @@ fun VistaSoporte(
     var aviso by remember { mutableStateOf("") }
     var avisoOk by remember { mutableStateOf(false) }
 
+    var ahoraMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var estadosLocales by remember { mutableStateOf(mapOf<String, String>()) }
+    var inicioLocales by remember { mutableStateOf(mapOf<String, Long>()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            ahoraMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    LaunchedEffect(historialTickets) {
+        val ahora = System.currentTimeMillis()
+        inicioLocales = buildMap {
+            putAll(inicioLocales)
+            historialTickets.forEach { t ->
+                if (t.id !in this) put(t.id, ahora)
+            }
+        }
+    }
+
     ContenedorSeccionEstilizado(
         titulo = "Mesa de Ayuda",
-        subtitulo = "TICKETS DE SOPORTE // RUTA PROTEGIDA"
+        subtitulo = "TICKETS DE SOPORTE • SLA & ESTADOS // TECHCORP"
     ) {
         CampoMaterialTech(
             valor = asunto,
@@ -451,7 +910,7 @@ fun VistaSoporte(
         }
 
         Spacer(Modifier.height(12.dp))
-        Text("Prioridad", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
+        Text("Prioridad (SLA automático)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             prioridades.forEach { p ->
@@ -481,16 +940,21 @@ fun VistaSoporte(
         Button(
             onClick = {
                 aviso = ""
+                val prioActual = prioSel
                 vm.crearTicketSoporte(
                     asunto = asunto,
                     categoria = catSel,
-                    prioridad = prioSel,
+                    prioridad = prioActual,
                     descripcion = descripcion,
                     onErrorCampos = { eA, eD -> errAsunto = eA; errDesc = eD },
                     onEstadoCarga = { enviando = it },
                     onResultado = { ok, msg ->
                         avisoOk = ok; aviso = msg
-                        if (ok) { asunto = ""; descripcion = "" }
+                        if (ok) {
+                            asunto = ""
+                            descripcion = ""
+                            ahoraMs = System.currentTimeMillis()
+                        }
                     }
                 )
             },
@@ -515,9 +979,14 @@ fun VistaSoporte(
             Text("Mis Tickets", style = TituloStyle.copy(fontSize = 18.sp), color = TechCyanAccent)
             Spacer(Modifier.height(8.dp))
             historialTickets.forEach { t ->
-                val colorEstado = when (t.estado) {
+                val estadoActual = estadosLocales[t.id] ?: t.estado.ifBlank { "Abierto" }
+                val inicioTicket = inicioLocales[t.id] ?: ahoraMs
+                val finSla = inicioTicket + slaMillisPorPrioridad(t.prioridad)
+                val restanteSla = (finSla - ahoraMs).coerceAtLeast(0L)
+
+                val colorEstado = when (estadoActual) {
                     "Resuelto" -> TechSuccessGreen
-                    "En Revisión" -> TechAmberWarn
+                    "En Atención", "En Revisión" -> TechAmberWarn
                     else -> TechCyanAccent
                 }
                 Surface(
@@ -529,11 +998,33 @@ fun VistaSoporte(
                     Column(Modifier.padding(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(t.asunto, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
-                            Surface(shape = RoundedCornerShape(6.dp), color = TechCardDark, border = BorderStroke(1.dp, colorEstado)) {
-                                Text(t.estado, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colorEstado, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = TechCardDark,
+                                border = BorderStroke(1.dp, colorEstado),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val idxActual = cicloEstados.indexOf(estadoActual).coerceAtLeast(0)
+                                        val siguiente = cicloEstados[(idxActual + 1) % cicloEstados.size]
+                                        estadosLocales = estadosLocales + (t.id to siguiente)
+                                    }
+                            ) {
+                                Text(estadoActual, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colorEstado, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                             }
                         }
                         Text("${t.categoria} • Prioridad: ${t.prioridad}", fontSize = 12.sp, color = TechTextMuted)
+                        Text(
+                            text = if (estadoActual == "Resuelto") {
+                                "Ticket atendido y cerrado"
+                            } else {
+                                "SLA restante: ${formatearTiempoDetallado(restanteSla)}"
+                            },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (estadoActual == "Resuelto") TechSuccessGreen else TechAmberWarn
+                        )
                         Spacer(Modifier.height(4.dp))
                         Text(t.descripcion, fontSize = 13.sp, color = TechTextLight)
                     }
