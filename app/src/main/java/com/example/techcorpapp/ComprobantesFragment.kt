@@ -53,9 +53,8 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-// APK en celular (misma red local Wi-Fi/LAN que la PC): "http://192.168.1.43:3000/api/enviar-comprobante"
-// Emulador Android -> PC local: "http://10.0.2.2:3000/api/enviar-comprobante"
-private const val URL_BACKEND_CORREO = "http://192.168.1.43:3000/api/enviar-comprobante"
+// Backend en Render (funciona con datos móviles y cualquier red):
+private const val URL_BACKEND_CORREO = "https://techcorp-mail-api.onrender.com/api/enviar-comprobante"
 
 data class BorradorComprobanteCotizador(
     val tipoComprobante: String,
@@ -175,7 +174,7 @@ private suspend fun enviarPdfDirectoAlBackend(
         val conn = (URL(URL_BACKEND_CORREO).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
-            readTimeout = 45000
+            readTimeout = 60000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         }
