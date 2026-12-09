@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 
@@ -9,20 +9,21 @@ app.use(cors());
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
-const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
-const MAIL_FROM = (process.env.MAIL_FROM || 'TechCorp <onboarding@resend.dev>').trim();
+const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
+const BREVO_SENDER_EMAIL = (process.env.BREVO_SENDER_EMAIL || '').trim();
+const BREVO_SENDER_NAME = (process.env.BREVO_SENDER_NAME || 'TechCorp').trim();
 
 app.get('/', (_req, res) => {
   res.json({
     ok: true,
     service: 'techcorp-mail-api',
-    provider: 'resend-https',
+    provider: 'brevo-https',
     endpoints: ['/health', '/api/enviar-comprobante']
   });
 });
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'techcorp-mail-api', provider: 'resend-https' });
+  res.json({ ok: true, service: 'techcorp-mail-api', provider: 'brevo-https' });
 });
 
 function normalizarDestinos(body) {
@@ -56,10 +57,10 @@ app.post('/api/enviar-comprobante', async (req, res) => {
       });
     }
 
-    if (!RESEND_API_KEY) {
+    if (!BREVO_API_KEY || !BREVO_SENDER_EMAIL) {
       return res.status(500).json({
         ok: false,
-        error: 'Falta configurar RESEND_API_KEY en el servidor.'
+        error: 'Falta configurar BREVO_API_KEY o BREVO_SENDER_EMAIL en el servidor.'
       });
     }
 
@@ -82,7 +83,7 @@ app.post('/api/enviar-comprobante', async (req, res) => {
 
     const asunto = `${tipo} Electrónico - ${cliente} | TechCorp`;
 
-    const htmlBody = `
+    const htmlContent = `
       <div style="font-family: Arial, sans-serif; color: #1e293b; line-height: 1.5;">
         <h2 style="color: #4c1d95; margin-bottom: 8px;">${tipo} Electrónico Emitido — TechCorp</h2>
         <p>Se adjunta el comprobante en formato PDF con el siguiente resumen:</p>
@@ -97,7 +98,7 @@ app.post('/api/enviar-comprobante', async (req, res) => {
       </div>
     `;
 
-    const textBody = [
+    const textContent = [
       `${tipo} Electronico Emitido - TechCorp`,
       `Cliente: ${cliente}`,
       `Documento: ${documento || 'No especificado'}`,
@@ -106,12 +107,15 @@ app.post('/api/enviar-comprobante', async (req, res) => {
       `Fecha estimada de entrega: ${fechaEntrega}`
     ].join('\n');
 
-    const payloadResend = {
-      from: MAIL_FROM,
-      to: destinos,
+    const payloadBrevo = {
+      sender: {
+        name: BREVO_SENDER_NAME,
+        email: BREVO_SENDER_EMAIL
+      },
+      to: destinos.map((email) => ({ email })),
       subject: asunto,
-      html: htmlBody,
-      text: textBody
+      htmlContent,
+      textContent
     };
 
     if (typeof pdfBase64 === 'string' && pdfBase64.trim().length > 0) {
@@ -123,42 +127,42 @@ app.post('/api/enviar-comprobante', async (req, res) => {
         String(nombreArchivoPdf || 'comprobante.pdf')
           .replace(/[^a-zA-Z0-9._-]/g, '_') || 'comprobante.pdf';
 
-      payloadResend.attachments = [
+      payloadBrevo.attachment = [
         {
-          filename: nombreLimpio.toLowerCase().endsWith('.pdf') ? nombreLimpio : `${nombreLimpio}.pdf`,
+          name: nombreLimpio.toLowerCase().endsWith('.pdf') ? nombreLimpio : `${nombreLimpio}.pdf`,
           content: base64Limpio
         }
       ];
     }
 
-    const respuestaResend = await fetch('https://api.resend.com/emails', {
+    const respuestaBrevo = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${RESEND_API_KEY}`,
-        'Content-Type': 'application/json'
+        'api-key': BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
       },
-      body: JSON.stringify(payloadResend)
+      body: JSON.stringify(payloadBrevo)
     });
 
-    const dataResend = await respuestaResend.json().catch(() => ({}));
+    const dataBrevo = await respuestaBrevo.json().catch(() => ({}));
 
-    if (!respuestaResend.ok) {
+    if (!respuestaBrevo.ok) {
       const detalleError =
-        dataResend?.message ||
-        dataResend?.error ||
-        `Error HTTP ${respuestaResend.status} desde Resend`;
-      console.error('Error enviando correo via Resend:', detalleError);
+        dataBrevo?.message ||
+        `Error HTTP ${respuestaBrevo.status} desde Brevo`;
+      console.error('Error enviando correo via Brevo:', detalleError);
       return res.status(500).json({
         ok: false,
         error: detalleError
       });
     }
 
-    console.log('Correo enviado exitosamente via Resend:', dataResend?.id || '');
+    console.log('Correo enviado exitosamente via Brevo:', dataBrevo?.messageId || '');
     return res.json({
       ok: true,
       message: `Correo enviado exitosamente a ${destinos.join(', ')}`,
-      id: dataResend?.id || null
+      id: dataBrevo?.messageId || null
     });
   } catch (err) {
     console.error('Error enviando correo:', err?.message || err);
