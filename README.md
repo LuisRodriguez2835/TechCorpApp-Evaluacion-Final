@@ -78,3 +78,11 @@ TechCorpApp-Evaluacion-Final/
 │               ├── theme/                       # Color.kt, Theme.kt, Type.kt
 │               └── viewmodel/TechCorpViewModel.kt
 └── techcorp-mail-api/                           # Backend Node.js + Brevo API para envío de PDFs
+
+
+Equipo de Desarrollo — IDAT (Lima, Perú — 2026)
+Luis Alvarez — Arquitectura MVVM, SQLite Offline-First, APIs REST, Comprobantes & Backend
+
+Christian Puscan — Identidad Visual, Tipografía, Navigation Drawer & Google Maps SDK
+
+Santiago Rosado — Firebase Auth, Cloud Firestore, Persistencia de Sesión & Formularios
