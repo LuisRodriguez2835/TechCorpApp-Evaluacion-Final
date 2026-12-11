@@ -5,7 +5,6 @@ package com.example.techcorpapp
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,11 +25,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.techcorpapp.data.EstadoConsultaSunat
@@ -40,7 +41,7 @@ import com.example.techcorpapp.data.SunatConsultaService
 import com.example.techcorpapp.ui.theme.TituloStyle
 import com.example.techcorpapp.ui.viewmodel.TechCorpViewModel
 import kotlinx.coroutines.delay
-import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 private fun validarDniCotizacion(dni: String): String? {
@@ -69,12 +70,13 @@ private fun validarRucCotizacion(ruc: String): String? {
 }
 
 private fun slaMillisPorPrioridad(prioridad: String): Long {
-    return when (prioridad) {
-        "Crítica" -> TimeUnit.HOURS.toMillis(2)
-        "Alta" -> TimeUnit.HOURS.toMillis(6)
-        "Media" -> TimeUnit.HOURS.toMillis(24)
-        else -> TimeUnit.HOURS.toMillis(48)
+    val duracion = when (prioridad) {
+        "Crítica" -> 2.hours
+        "Alta" -> 6.hours
+        "Media" -> 24.hours
+        else -> 48.hours
     }
+    return duracion.inWholeMilliseconds
 }
 
 // ==================== 1. COTIZADOR SAAS ====================
@@ -115,8 +117,12 @@ fun VistaCotizador(
     var errCliente by remember { mutableStateOf<String?>(null) }
     var errCorreo by remember { mutableStateOf<String?>(null) }
     var guardando by remember { mutableStateOf(false) }
-    var aviso by remember { mutableStateOf("") }
-    var avisoOk by remember { mutableStateOf(false) }
+
+    var mostrarPopupCotizacion by remember { mutableStateOf(false) }
+    var esExitoPopupCotizacion by remember { mutableStateOf(true) }
+    var tituloPopupCotizacion by remember { mutableStateOf("") }
+    var mensajePopupCotizacion by remember { mutableStateOf("") }
+    var detallePopupCotizacion by remember { mutableStateOf("") }
 
     var cotizacionVistaPrevia by remember { mutableStateOf<RegistroCotizacionItem?>(null) }
     var cotizacionParaComprobante by remember { mutableStateOf<RegistroCotizacionItem?>(null) }
@@ -142,6 +148,127 @@ fun VistaCotizador(
         } else {
             historial.filter { it.uid == usuarioActualUid }
         }
+    }
+
+    if (mostrarPopupCotizacion) {
+        val colorAcento = if (esExitoPopupCotizacion) TechCyanAccent else TechAmberWarn
+        val gradienteCabecera = if (esExitoPopupCotizacion) {
+            Brush.horizontalGradient(listOf(Color(0xFF2E1065), TechPurplePrimary, Color(0xFF0369A1)))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFF2E1065), Color(0xFF4C1D95), Color(0xFF78350F)))
+        }
+
+        AlertDialog(
+            onDismissRequest = { mostrarPopupCotizacion = false },
+            containerColor = TechSurfaceDark,
+            titleContentColor = Color.White,
+            textContentColor = TechTextLight,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(BorderStroke(1.5.dp, colorAcento), RoundedCornerShape(16.dp)),
+            title = null,
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(gradienteCabecera)
+                            .border(BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (esExitoPopupCotizacion) Icons.Outlined.CheckCircle else Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = colorAcento,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = tituloPopupCotizacion,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "✕",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(TechCardDark.copy(alpha = 0.45f))
+                                .clickable { mostrarPopupCotizacion = false }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TechCardDark,
+                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = mensajePopupCotizacion,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (esExitoPopupCotizacion) TechSuccessGreen else TechAmberWarn
+                            )
+                            if (detallePopupCotizacion.isNotBlank()) {
+                                HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                                Text(
+                                    text = detallePopupCotizacion,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    color = Color(0xFFE0F2FE)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Button(
+                            onClick = { mostrarPopupCotizacion = false },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                            border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Aceptar",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
     }
 
     LaunchedEffect(docFiscalModal, tipoComprobanteModal, cotizacionParaComprobante) {
@@ -409,7 +536,8 @@ fun VistaCotizador(
                             direccion = direccionModal.trim(),
                             servicioDetalle = detalleServicio,
                             montoPen = item.totalPen,
-                            semanas = item.semanas
+                            semanas = item.semanas,
+                            esGuiaCotizacion = true
                         )
                         cotizacionParaComprobante = null
                         vm.navegarA("Comprobantes")
@@ -554,12 +682,13 @@ fun VistaCotizador(
 
         Button(
             onClick = {
-                aviso = ""
+                val solActual = solucionSel.first
+                val alcActual = alcanceSel.first
                 vm.guardarCotizacion(
                     cliente = cliente,
                     correo = correo,
-                    tipoSolucion = solucionSel.first,
-                    alcance = alcanceSel.first,
+                    tipoSolucion = solActual,
+                    alcance = alcActual,
                     modulosSeleccionados = extrasSel,
                     totalPen = totalPen,
                     totalUsd = totalUsd,
@@ -567,8 +696,18 @@ fun VistaCotizador(
                     onErrorCampos = { eC, eM -> errCliente = eC; errCorreo = eM },
                     onEstadoCarga = { guardando = it },
                     onResultado = { ok, msg, _ ->
-                        avisoOk = ok
-                        aviso = if (ok) "Cotización guardada con éxito" else msg
+                        if (ok) {
+                            esExitoPopupCotizacion = true
+                            tituloPopupCotizacion = "Cotización Generada"
+                            mensajePopupCotizacion = "Tu cotización ha sido generada y guardada correctamente."
+                            detallePopupCotizacion = "$solActual ($alcActual) • S/. ${"%.2f".format(totalPen)} • $semanas semanas"
+                        } else {
+                            esExitoPopupCotizacion = false
+                            tituloPopupCotizacion = "No se Generó la Cotización"
+                            mensajePopupCotizacion = msg
+                            detallePopupCotizacion = "Verifica los datos ingresados e inténtalo nuevamente."
+                        }
+                        mostrarPopupCotizacion = true
                     }
                 )
             },
@@ -579,18 +718,6 @@ fun VistaCotizador(
         ) {
             if (guardando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
             else Text("Guardar Cotización", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        }
-
-        if (aviso.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Surface(
-                Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = if (avisoOk) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFF450A0A).copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, if (avisoOk) TechSuccessGreen else TechErrorRed)
-            ) {
-                Text(aviso, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (avisoOk) TechSuccessGreen else TechErrorRed, modifier = Modifier.padding(12.dp))
-            }
         }
 
         if (cotizacionesUsuario.isNotEmpty()) {
@@ -708,7 +835,6 @@ fun VistaCotizador(
 
 // ==================== 2. PORTAFOLIO Y CASOS DE ÉXITO ====================
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VistaPortafolio(onNavegar: (String) -> Unit) {
     data class CasoExito(
@@ -866,7 +992,7 @@ fun VistaSoporte(
     LaunchedEffect(Unit) {
         while (true) {
             ahoraMs = System.currentTimeMillis()
-            delay(1000L)
+            delay(1000.milliseconds)
         }
     }
 

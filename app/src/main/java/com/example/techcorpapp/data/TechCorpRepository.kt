@@ -3,6 +3,10 @@ package com.example.techcorpapp.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
+import com.example.techcorpapp.ServicioActivoItem
+import com.example.techcorpapp.ServiciosActivosManager
+import com.example.techcorpapp.ValoracionAppItem
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
@@ -17,6 +21,9 @@ import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+private const val MAX_SESIONES_ACTIVAS = 3
 
 data class PerfilUsuarioData(
     val uid: String = "",
@@ -121,6 +128,56 @@ class TechCorpRepository(
             ?.apply()
     }
 
+    private fun obtenerIdSesionDispositivo(): String {
+        val existente = prefs?.getString("device_session_id", null)
+        if (!existente.isNullOrBlank()) return existente
+        val nuevo = "dev_${UUID.randomUUID()}"
+        prefs?.edit()?.putString("device_session_id", nuevo)?.apply()
+        return nuevo
+    }
+
+    fun registrarYLimitarSesionesActivas(uid: String, maxSesiones: Int = MAX_SESIONES_ACTIVAS) {
+        if (uid.isBlank() || uid.startsWith("offline_") || !hayConexionInternet()) return
+        val sessionId = obtenerIdSesionDispositivo()
+        val sesionesRef = db.collection("usuarios").document(uid).collection("sesiones")
+        val ahoraMs = System.currentTimeMillis()
+
+        val datosSesion = hashMapOf(
+            "sessionId" to sessionId,
+            "uid" to uid,
+            "modelo" to "${Build.MANUFACTURER} ${Build.MODEL}",
+            "lastActiveAtMillis" to ahoraMs,
+            "actualizadoEn" to Timestamp.now()
+        )
+
+        sesionesRef.document(sessionId)
+            .set(datosSesion)
+            .addOnSuccessListener {
+                sesionesRef.get().addOnSuccessListener { snapshot ->
+                    if (snapshot == null) return@addOnSuccessListener
+                    val ordenadas = snapshot.documents.sortedByDescending { doc ->
+                        doc.getLong("lastActiveAtMillis") ?: 0L
+                    }
+                    if (ordenadas.size > maxSesiones) {
+                        ordenadas.drop(maxSesiones).forEach { docExcedente ->
+                            docExcedente.reference.delete()
+                        }
+                    }
+                }
+            }
+    }
+
+    fun eliminarSesionActualEnNube(uid: String) {
+        if (uid.isBlank() || uid.startsWith("offline_") || !hayConexionInternet()) return
+        val sessionId = obtenerIdSesionDispositivo()
+        try {
+            db.collection("usuarios").document(uid)
+                .collection("sesiones").document(sessionId)
+                .delete()
+        } catch (_: Exception) {
+        }
+    }
+
     fun obtenerUidActivo(): String {
         return auth.currentUser?.uid
             ?: prefs?.getString("sesion_uid", null).orEmpty()
@@ -147,6 +204,8 @@ class TechCorpRepository(
     fun obtenerUsuarioActual(): FirebaseUser? = auth.currentUser
 
     fun cerrarSesion() {
+        val uidActual = obtenerUidActivo()
+        eliminarSesionActualEnNube(uidActual)
         auth.signOut()
         limpiarSesionLocalActiva()
     }
@@ -189,7 +248,12 @@ class TechCorpRepository(
 
         val uidsPendientes = comentarios
             .map { it.uid.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("offline_") && it != "invitado" && !fotosPorUidCache.containsKey(it) }
+            .filter {
+                it.isNotBlank() &&
+                        !it.startsWith("offline_") &&
+                        it != "invitado" &&
+                        !fotosPorUidCache.containsKey(it)
+            }
             .distinct()
 
         uidsPendientes.forEach { uidDoc ->
@@ -380,6 +444,47 @@ class TechCorpRepository(
             }
     }
 
+    fun observarPerfilUsuario(
+        uid: String,
+        correoFallback: String,
+        onCambio: (PerfilUsuarioData) -> Unit
+    ): ListenerRegistration? {
+        val uidEfectivo = uid.ifBlank { obtenerUidActivo() }
+        if (uidEfectivo.isBlank() || uidEfectivo.startsWith("offline_")) return null
+
+        return db.collection("usuarios").document(uidEfectivo)
+            .addSnapshotListener { doc, error ->
+                if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                val correoDoc = doc.getString("correo") ?: correoFallback
+                val nombreDoc = doc.getString("nombre") ?: correoDoc.substringBefore("@")
+                val usuarioDoc = doc.getString("usuario") ?: correoDoc.substringBefore("@")
+                val fotoDoc = doc.getString("fotoBase64") ?: ""
+                registrarFotoUsuarioEnCache(uidEfectivo, correoDoc, fotoDoc)
+
+                val existente = localDb?.obtenerUsuarioOfflinePorCorreo(correoDoc)
+                    ?: localDb?.obtenerUsuarioOfflinePorUid(uidEfectivo)
+                localDb?.guardarUsuarioOffline(
+                    uid = uidEfectivo,
+                    nombre = nombreDoc,
+                    usuario = usuarioDoc,
+                    correo = correoDoc,
+                    passwordHash = existente?.passwordHash.orEmpty(),
+                    fotoBase64 = fotoDoc,
+                    sincronizado = true
+                )
+
+                onCambio(
+                    PerfilUsuarioData(
+                        uid = uidEfectivo,
+                        nombre = nombreDoc,
+                        usuario = usuarioDoc,
+                        correo = correoDoc,
+                        fotoBase64 = fotoDoc
+                    )
+                )
+            }
+    }
+
     fun iniciarSesion(
         correo: String,
         password: String,
@@ -416,6 +521,7 @@ class TechCorpRepository(
                 val uid = user?.uid.orEmpty()
                 val emailReal = user?.email ?: emailLimpio
                 guardarSesionLocalActiva(uid, emailReal)
+                registrarYLimitarSesionesActivas(uid)
                 obtenerPerfilUsuario(uid, emailReal) { perfil ->
                     registrarFotoUsuarioEnCache(uid, emailReal, perfil.fotoBase64)
                     localDb?.guardarUsuarioOffline(
@@ -485,6 +591,7 @@ class TechCorpRepository(
                 }
                 registrarFotoUsuarioEnCache(uid, emailLimpio, fotoBase64)
                 guardarSesionLocalActiva(uid, emailLimpio)
+                registrarYLimitarSesionesActivas(uid)
                 localDb?.guardarUsuarioOffline(
                     uid = uid,
                     nombre = nombre,
@@ -723,6 +830,114 @@ class TechCorpRepository(
                 } else {
                     onError(formatearErrorFirebase(e, 401, "Verificación de contraseña para eliminar cuenta"))
                 }
+            }
+    }
+
+    // ==================== SERVICIOS ACTIVOS / ANULADOS & VALORACIONES ====================
+
+    fun guardarServicioEnNube(item: ServicioActivoItem) {
+        val uidEfectivo = item.uid.ifBlank { obtenerUidActivo() }
+        if (uidEfectivo.isBlank() || uidEfectivo.startsWith("offline_") || !hayConexionInternet()) return
+        val doc = mapOf(
+            "id" to item.id,
+            "uid" to uidEfectivo,
+            "tipoComprobante" to item.tipoComprobante,
+            "documentoFiscal" to item.documentoFiscal,
+            "cliente" to item.cliente,
+            "correo" to item.correo,
+            "direccion" to item.direccion,
+            "servicio" to item.servicio,
+            "totalPen" to item.totalPen,
+            "inicioMillis" to item.inicioMillis,
+            "finMillis" to item.finMillis,
+            "finVentanaEdicionMillis" to item.finVentanaEdicionMillis,
+            "anulado" to item.anulado,
+            "anuladoEnMillis" to item.anuladoEnMillis,
+            "motivoAnulacion" to item.motivoAnulacion,
+            "rutaPdf" to item.rutaPdf.orEmpty(),
+            "alertaVencidaMostrada" to item.alertaVencidaMostrada,
+            "actualizadoEn" to Timestamp.now()
+        )
+        try {
+            db.collection("usuarios").document(uidEfectivo)
+                .collection("servicios").document(item.id)
+                .set(doc)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun observarServiciosUsuario(
+        context: Context,
+        uid: String,
+        onCambio: (List<ServicioActivoItem>) -> Unit
+    ): ListenerRegistration? {
+        val uidEfectivo = uid.ifBlank { obtenerUidActivo() }
+        if (uidEfectivo.isBlank() || uidEfectivo.startsWith("offline_")) return null
+
+        return db.collection("usuarios").document(uidEfectivo)
+            .collection("servicios")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) {
+                    onCambio(ServiciosActivosManager.cargarTodos(context))
+                    return@addSnapshotListener
+                }
+                val remotos = snapshot.documents.mapNotNull { doc ->
+                    val id = doc.getString("id")?.ifBlank { null } ?: doc.id
+                    val inicio = doc.getLong("inicioMillis") ?: 0L
+                    if (inicio <= 0L) null
+                    else ServicioActivoItem(
+                        id = id,
+                        uid = doc.getString("uid") ?: uidEfectivo,
+                        tipoComprobante = doc.getString("tipoComprobante") ?: "Boleta",
+                        documentoFiscal = doc.getString("documentoFiscal") ?: "",
+                        cliente = doc.getString("cliente") ?: "",
+                        correo = doc.getString("correo") ?: "",
+                        direccion = doc.getString("direccion") ?: "",
+                        servicio = doc.getString("servicio") ?: "",
+                        totalPen = doc.getDouble("totalPen") ?: 0.0,
+                        inicioMillis = inicio,
+                        finMillis = doc.getLong("finMillis") ?: (inicio + TimeUnit.DAYS.toMillis(1)),
+                        finVentanaEdicionMillis = doc.getLong("finVentanaEdicionMillis") ?: (inicio + 3600000L),
+                        anulado = doc.getBoolean("anulado") ?: false,
+                        anuladoEnMillis = doc.getLong("anuladoEnMillis") ?: 0L,
+                        motivoAnulacion = doc.getString("motivoAnulacion") ?: "",
+                        rutaPdf = doc.getString("rutaPdf")?.takeIf { it.isNotBlank() },
+                        alertaVencidaMostrada = doc.getBoolean("alertaVencidaMostrada") ?: false
+                    )
+                }
+                val localesOtrosUsuarios = ServiciosActivosManager.cargarTodos(context).filter { it.uid != uidEfectivo }
+                val combinados = (remotos + localesOtrosUsuarios).sortedByDescending { it.inicioMillis }
+                ServiciosActivosManager.reemplazarListaYPurgar(context, combinados)
+                onCambio(ServiciosActivosManager.cargarTodos(context))
+            }
+    }
+
+    fun observarValoracionesGlobales(
+        context: Context,
+        onCambio: (List<ValoracionAppItem>) -> Unit
+    ): ListenerRegistration {
+        return db.collection("valoraciones_app")
+            .orderBy("timestampMillis", Query.Direction.DESCENDING)
+            .limit(30)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) {
+                    onCambio(ServiciosActivosManager.cargarValoraciones(context))
+                    return@addSnapshotListener
+                }
+                val remotos = snapshot.documents.map { doc ->
+                    ValoracionAppItem(
+                        id = doc.getString("id")?.ifBlank { null } ?: doc.id,
+                        uid = doc.getString("uid") ?: "",
+                        autor = doc.getString("autor") ?: "Cliente TechCorp",
+                        estrellas = (doc.getLong("estrellas") ?: 5L).toInt().coerceIn(1, 5),
+                        comentario = doc.getString("comentario") ?: "",
+                        fechaTexto = doc.getString("fechaTexto") ?: ""
+                    )
+                }
+                if (remotos.isNotEmpty()) {
+                    ServiciosActivosManager.reemplazarValoraciones(context, remotos)
+                }
+                onCambio(ServiciosActivosManager.cargarValoraciones(context))
             }
     }
 
@@ -1079,6 +1294,10 @@ class TechCorpRepository(
 
     fun sincronizarTodoOffline() {
         if (!hayConexionInternet()) return
+        val uidActual = obtenerUidActivo()
+        if (uidActual.isNotBlank()) {
+            registrarYLimitarSesionesActivas(uidActual)
+        }
         sincronizarSalariosPendientes()
         val dbLocal = localDb
         if (dbLocal != null) {
@@ -1336,6 +1555,7 @@ class TechCorpRepository(
 
         return db.collection("tickets")
             .whereEqualTo("uid", uidActual)
+            .orderBy("fecha", Query.Direction.DESCENDING)
             .limit(15)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener

@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.edit
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
@@ -111,6 +112,8 @@ internal val TechAmberWarn = Color(0xFFFBBF24)
 private const val FOTO_PERFIL_PX = 256
 private const val WHATSAPP_NUMERO_E164 = "51987654321"
 private const val WHATSAPP_NUMERO_FORMATO = "+51 987 654 321"
+private const val MAX_CAMBIOS_USUARIO_FACEBOOK = 2
+private const val VENTANA_CAMBIO_USUARIO_MS = 60L * 24L * 60L * 60L * 1000L
 
 class ServiciosActivosFragment : Fragment() {
     private val vm: TechCorpViewModel by activityViewModels()
@@ -156,8 +159,10 @@ class ValoranosFragment : Fragment() {
                 val uidActivo = state.perfilUsuario?.uid
                     ?.takeIf { it.isNotBlank() }
                     ?: state.usuarioActual?.uid.orEmpty()
-                val nombreMostrar = state.perfilUsuario?.nombre
+                val nombreMostrar = state.perfilUsuario?.usuario
                     ?.takeIf { it.isNotBlank() }
+                    ?: state.perfilUsuario?.nombre
+                        ?.takeIf { it.isNotBlank() }
                     ?: state.usuarioActual?.email.orEmpty().substringBefore("@")
 
                 BloqueValoranosProduccion(
@@ -3364,14 +3369,49 @@ fun VistaEditarPerfil(
     fotoBitmap: ImageBitmap?
 ) {
     val context = LocalContext.current
+    val uidClave = remember(perfilUsuario?.uid, correoActual) {
+        perfilUsuario?.uid?.takeIf { it.isNotBlank() }
+            ?: correoActual.trim().lowercase().ifBlank { "usuario_general" }
+    }
+    val prefsCambiosUsuario = remember(context) {
+        context.getSharedPreferences("techcorp_perfil_username_limits", android.content.Context.MODE_PRIVATE)
+    }
+
+    fun obtenerTimestampsCambiosVigentes(ahoraMs: Long = System.currentTimeMillis()): List<Long> {
+        val raw = prefsCambiosUsuario.getString("cambios_$uidClave", "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",")
+            .mapNotNull { it.toLongOrNull() }
+            .filter { (ahoraMs - it) < VENTANA_CAMBIO_USUARIO_MS }
+            .sorted()
+    }
+
+    fun guardarTimestampsCambios(timestamps: List<Long>) {
+        prefsCambiosUsuario.edit {
+            putString("cambios_$uidClave", timestamps.joinToString(","))
+        }
+    }
+
+    fun formatearEsperaRestante(hastaMs: Long, ahoraMs: Long = System.currentTimeMillis()): String {
+        val diffMs = (hastaMs - ahoraMs).coerceAtLeast(1000L)
+        val totalHoras = diffMs / (60L * 60L * 1000L)
+        val dias = totalHoras / 24L
+        val horas = totalHoras % 24L
+        return if (dias > 0L) "${dias}d ${horas}h" else "${horas.coerceAtLeast(1L)}h"
+    }
+
     val usuarioInicial = remember(perfilUsuario?.usuario, correoActual) {
         perfilUsuario?.usuario?.takeIf { it.isNotBlank() } ?: correoActual.substringBefore("@")
     }
     var nuevoUsuario by remember(usuarioInicial) { mutableStateOf(usuarioInicial) }
     var errorUsuario by remember { mutableStateOf<String?>(null) }
     var guardandoUsuario by remember { mutableStateOf(false) }
-    var estadoPerfil by remember { mutableStateOf("") }
-    var exitoPerfil by remember { mutableStateOf(false) }
+
+    var tituloPopupPerfil by remember { mutableStateOf("") }
+    var mensajePopupPerfil by remember { mutableStateOf("") }
+    var detallePopupPerfil by remember { mutableStateOf("") }
+    var esExitoPopupPerfil by remember { mutableStateOf(true) }
+    var mostrarPopupPerfil by remember { mutableStateOf(false) }
 
     var mostrarModalPassword by remember { mutableStateOf(false) }
     var passActual by remember { mutableStateOf("") }
@@ -3394,20 +3434,154 @@ fun VistaEditarPerfil(
         if (uri != null) {
             val base64 = uriABase64Redimensionado(context, uri)
             if (base64 != null) {
-                estadoPerfil = ""
                 vm.guardarFotoPerfilDesdeCodigo(
                     fotoBase64 = base64,
                     onEstadoCarga = { cargando -> guardandoUsuario = cargando },
                     onResultado = { ok, msg ->
-                        exitoPerfil = ok
-                        estadoPerfil = msg
+                        esExitoPopupPerfil = ok
+                        tituloPopupPerfil = if (ok) "Foto de Perfil Actualizada" else "No se Actualizó la Foto"
+                        mensajePopupPerfil = if (ok) {
+                            "Tu foto de perfil ha sido actualizada correctamente."
+                        } else {
+                            msg
+                        }
+                        detallePopupPerfil = if (ok) {
+                            "Puedes cambiar tu foto de perfil cuantas veces desees sin límite de tiempo."
+                        } else {
+                            ""
+                        }
+                        mostrarPopupPerfil = true
                     }
                 )
             } else {
-                exitoPerfil = false
-                estadoPerfil = "No se pudo procesar la imagen seleccionada."
+                esExitoPopupPerfil = false
+                tituloPopupPerfil = "Error de Imagen"
+                mensajePopupPerfil = "No se pudo procesar la imagen seleccionada."
+                detallePopupPerfil = "Intenta con otra fotografía válida desde tu galería."
+                mostrarPopupPerfil = true
             }
         }
+    }
+
+    if (mostrarPopupPerfil) {
+        val colorAcento = if (esExitoPopupPerfil) TechCyanAccent else TechAmberWarn
+        val gradienteCabecera = if (esExitoPopupPerfil) {
+            Brush.horizontalGradient(listOf(Color(0xFF2E1065), TechPurplePrimary, Color(0xFF0369A1)))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFF2E1065), Color(0xFF4C1D95), Color(0xFF78350F)))
+        }
+
+        AlertDialog(
+            onDismissRequest = { mostrarPopupPerfil = false },
+            containerColor = TechSurfaceDark,
+            titleContentColor = Color.White,
+            textContentColor = TechTextLight,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(BorderStroke(1.5.dp, colorAcento), RoundedCornerShape(16.dp)),
+            title = null,
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(gradienteCabecera)
+                            .border(BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (esExitoPopupPerfil) Icons.Outlined.CheckCircle else Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = colorAcento,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = tituloPopupPerfil,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "✕",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(TechCardDark.copy(alpha = 0.45f))
+                                .clickable { mostrarPopupPerfil = false }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TechCardDark,
+                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = mensajePopupPerfil,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (esExitoPopupPerfil) TechSuccessGreen else TechAmberWarn
+                            )
+                            if (detallePopupPerfil.isNotBlank()) {
+                                HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                                Text(
+                                    text = detallePopupPerfil,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    color = Color(0xFFE0F2FE)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Button(
+                            onClick = { mostrarPopupPerfil = false },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                            border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Aceptar",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
     }
 
     if (mostrarModalEliminar) {
@@ -3568,13 +3742,22 @@ fun VistaEditarPerfil(
                             },
                             onEstadoCarga = { cargando -> actualizandoPass = cargando },
                             onResultado = { ok, msg ->
-                                exitoPerfil = ok
-                                estadoPerfil = msg
                                 if (ok) {
                                     passActual = ""
                                     passNueva = ""
                                     passConfirmar = ""
                                     mostrarModalPassword = false
+                                    esExitoPopupPerfil = true
+                                    tituloPopupPerfil = "Contraseña Actualizada"
+                                    mensajePopupPerfil = msg
+                                    detallePopupPerfil = "Tu contraseña de acceso ha sido actualizada correctamente."
+                                    mostrarPopupPerfil = true
+                                } else {
+                                    esExitoPopupPerfil = false
+                                    tituloPopupPerfil = "No se Actualizó la Clave"
+                                    mensajePopupPerfil = msg
+                                    detallePopupPerfil = ""
+                                    mostrarPopupPerfil = true
                                 }
                             }
                         )
@@ -3648,7 +3831,7 @@ fun VistaEditarPerfil(
 
         CampoMaterialTech(
             valor = nuevoUsuario,
-            onValorChange = { nuevoUsuario = it; errorUsuario = null; estadoPerfil = "" },
+            onValorChange = { nuevoUsuario = it; errorUsuario = null },
             etiqueta = "Nombre de usuario *",
             icono = Icons.Outlined.AccountCircle,
             errorTexto = errorUsuario
@@ -3658,14 +3841,67 @@ fun VistaEditarPerfil(
 
         Button(
             onClick = {
-                estadoPerfil = ""
+                val limpio = nuevoUsuario.trim()
+                val usuarioActualRegistrado = (perfilUsuario?.usuario ?: usuarioInicial).trim()
+
+                when {
+                    limpio.length < 3 -> {
+                        errorUsuario = "El nombre de usuario debe tener mínimo 3 caracteres."
+                        return@Button
+                    }
+                    limpio.any { it.isWhitespace() } -> {
+                        errorUsuario = "El nombre de usuario no puede contener espacios."
+                        return@Button
+                    }
+                    limpio == usuarioActualRegistrado -> {
+                        errorUsuario = "Ingresa un nombre de usuario diferente al actual (@$usuarioActualRegistrado)."
+                        esExitoPopupPerfil = false
+                        tituloPopupPerfil = "Nombre de Usuario Sin Cambios"
+                        mensajePopupPerfil = "El nombre de usuario ingresado es igual al actual (@$usuarioActualRegistrado)."
+                        detallePopupPerfil = "Escribe un nombre de usuario distinto (sin espacios y mín. 3 caracteres) para actualizarlo."
+                        mostrarPopupPerfil = true
+                        return@Button
+                    }
+                }
+
+                val ahoraMs = System.currentTimeMillis()
+                val cambiosVigentes = obtenerTimestampsCambiosVigentes(ahoraMs)
+                if (cambiosVigentes.size >= MAX_CAMBIOS_USUARIO_FACEBOOK) {
+                    val proximoDisponibleMs = cambiosVigentes.first() + VENTANA_CAMBIO_USUARIO_MS
+                    val esperaFormateada = formatearEsperaRestante(proximoDisponibleMs, ahoraMs)
+                    esExitoPopupPerfil = false
+                    tituloPopupPerfil = "Límite de Cambios Alcanzado"
+                    mensajePopupPerfil = "No se permite actualizar el nombre de usuario en este momento."
+                    detallePopupPerfil = "Estilo Facebook: solo se permiten máximo $MAX_CAMBIOS_USUARIO_FACEBOOK actualizaciones de nombre de usuario cada 60 días. Vuelve a intentarlo en $esperaFormateada."
+                    mostrarPopupPerfil = true
+                    return@Button
+                }
+
                 vm.guardarNombreUsuario(
-                    nuevoUsuario = nuevoUsuario,
+                    nuevoUsuario = limpio,
                     onError = { errU -> errorUsuario = errU },
                     onEstadoCarga = { cargando -> guardandoUsuario = cargando },
                     onResultado = { ok, msg ->
-                        exitoPerfil = ok
-                        estadoPerfil = msg
+                        if (ok) {
+                            val actualizados = (cambiosVigentes + ahoraMs).takeLast(MAX_CAMBIOS_USUARIO_FACEBOOK)
+                            guardarTimestampsCambios(actualizados)
+                            val restantes = (MAX_CAMBIOS_USUARIO_FACEBOOK - actualizados.size).coerceAtLeast(0)
+                            esExitoPopupPerfil = true
+                            tituloPopupPerfil = "Nombre de Usuario Actualizado"
+                            mensajePopupPerfil = "Tu nombre de usuario ha sido actualizado a @$limpio."
+                            detallePopupPerfil = if (restantes > 0) {
+                                "Aviso: máximo $MAX_CAMBIOS_USUARIO_FACEBOOK cambios cada 60 días. Te queda $restantes cambio disponible en este periodo."
+                            } else {
+                                "Aviso: alcanzaste el máximo de $MAX_CAMBIOS_USUARIO_FACEBOOK cambios cada 60 días. Deberás esperar 60 días para volver a modificarlo."
+                            }
+                            mostrarPopupPerfil = true
+                        } else {
+                            esExitoPopupPerfil = false
+                            tituloPopupPerfil = "No se Actualizó el Usuario"
+                            mensajePopupPerfil = msg
+                            detallePopupPerfil = "Verifica tu conexión e inténtalo nuevamente."
+                            mostrarPopupPerfil = true
+                        }
                     }
                 )
             },
@@ -3716,7 +3952,6 @@ fun VistaEditarPerfil(
                 errorPassActual = null
                 errorPassNueva = null
                 errorPassConfirm = null
-                estadoPerfil = ""
                 mostrarModalPassword = true
             },
             shape = RoundedCornerShape(10.dp),
@@ -3759,23 +3994,6 @@ fun VistaEditarPerfil(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text("Eliminar Cuenta", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TechErrorRed)
-        }
-
-        if (estadoPerfil.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = if (exitoPerfil) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFF450A0A).copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, if (exitoPerfil) TechSuccessGreen else TechErrorRed)
-            ) {
-                Text(
-                    text = estadoPerfil,
-                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp),
-                    color = if (exitoPerfil) TechSuccessGreen else TechErrorRed,
-                    modifier = Modifier.padding(14.dp)
-                )
-            }
         }
     }
 }

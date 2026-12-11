@@ -7,16 +7,47 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.CancelPresentation
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.HourglassBottom
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,10 +61,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.example.techcorpapp.ui.theme.ParrafoStyle
 import com.example.techcorpapp.ui.theme.TituloStyle
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,13 +83,13 @@ private const val KEY_SERVICIOS_JSON = "servicios_activos_json"
 private const val KEY_VALORACIONES_JSON = "valoraciones_app_json"
 private const val WHATSAPP_DEV_E164 = "51924577773"
 private const val WHATSAPP_DEV_FORMATO = "+51 924 577 773"
-private const val VENTANA_REVISION_MS = 60L * 60L * 1000L // 1 hora exacta
-private const val EXPIRACION_ANULADOS_MS = 10L * 24L * 60L * 60L * 1000L // 10 días
+private const val VENTANA_REVISION_MS = 60L * 60L * 1000L
+private const val EXPIRACION_ANULADOS_MS = 10L * 24L * 60L * 60L * 1000L
 
 data class ServicioActivoItem(
     val id: String,
     val uid: String,
-    val tipoComprobante: String, // "Boleta" o "Factura"
+    val tipoComprobante: String,
     val documentoFiscal: String,
     val cliente: String,
     val correo: String = "",
@@ -94,6 +129,181 @@ data class ValoracionAppItem(
 
 object ServiciosActivosManager {
 
+    private fun esUidSincronizable(uid: String): Boolean {
+        return uid.isNotBlank() &&
+                !uid.startsWith("offline_") &&
+                uid != "invitado" &&
+                uid != "anonimo"
+    }
+
+    private fun sincronizarServicioEnFirestore(item: ServicioActivoItem) {
+        if (!esUidSincronizable(item.uid)) return
+        val doc = mapOf(
+            "id" to item.id,
+            "uid" to item.uid,
+            "tipoComprobante" to item.tipoComprobante,
+            "documentoFiscal" to item.documentoFiscal,
+            "cliente" to item.cliente,
+            "correo" to item.correo,
+            "direccion" to item.direccion,
+            "servicio" to item.servicio,
+            "totalPen" to item.totalPen,
+            "inicioMillis" to item.inicioMillis,
+            "finMillis" to item.finMillis,
+            "finVentanaEdicionMillis" to item.finVentanaEdicionMillis,
+            "anulado" to item.anulado,
+            "anuladoEnMillis" to item.anuladoEnMillis,
+            "motivoAnulacion" to item.motivoAnulacion,
+            "rutaPdf" to item.rutaPdf.orEmpty(),
+            "alertaVencidaMostrada" to item.alertaVencidaMostrada,
+            "actualizadoEn" to Timestamp.now()
+        )
+        try {
+            FirebaseFirestore.getInstance()
+                .collection("usuarios").document(item.uid)
+                .collection("servicios").document(item.id)
+                .set(doc)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun eliminarServicioEnFirestore(uid: String, servicioId: String) {
+        if (!esUidSincronizable(uid) || servicioId.isBlank()) return
+        try {
+            FirebaseFirestore.getInstance()
+                .collection("usuarios").document(uid)
+                .collection("servicios").document(servicioId)
+                .delete()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun observarServiciosUsuarioEnNube(
+        context: Context,
+        uid: String,
+        onCambio: (List<ServicioActivoItem>) -> Unit
+    ): ListenerRegistration? {
+        if (!esUidSincronizable(uid)) return null
+
+        return FirebaseFirestore.getInstance()
+            .collection("usuarios").document(uid)
+            .collection("servicios")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) {
+                    onCambio(cargarTodos(context))
+                    return@addSnapshotListener
+                }
+
+                val ahora = System.currentTimeMillis()
+                val remotosVigentes = snapshot.documents.mapNotNull { doc ->
+                    val id = doc.getString("id")?.ifBlank { null } ?: doc.id
+                    val inicio = doc.getLong("inicioMillis") ?: 0L
+                    if (inicio <= 0L) return@mapNotNull null
+                    val anulado = doc.getBoolean("anulado") ?: false
+                    val anuladoEn = doc.getLong("anuladoEnMillis") ?: 0L
+
+                    if (anulado) {
+                        val baseAnulacion = if (anuladoEn > 0L) anuladoEn else inicio
+                        if ((ahora - baseAnulacion) >= EXPIRACION_ANULADOS_MS) {
+                            eliminarServicioEnFirestore(uid, id)
+                            return@mapNotNull null
+                        }
+                    }
+
+                    ServicioActivoItem(
+                        id = id,
+                        uid = doc.getString("uid") ?: uid,
+                        tipoComprobante = doc.getString("tipoComprobante") ?: "Boleta",
+                        documentoFiscal = doc.getString("documentoFiscal") ?: "",
+                        cliente = doc.getString("cliente") ?: "",
+                        correo = doc.getString("correo") ?: "",
+                        direccion = doc.getString("direccion") ?: "",
+                        servicio = doc.getString("servicio") ?: "",
+                        totalPen = doc.getDouble("totalPen") ?: 0.0,
+                        inicioMillis = inicio,
+                        finMillis = doc.getLong("finMillis") ?: (inicio + TimeUnit.DAYS.toMillis(1)),
+                        finVentanaEdicionMillis = doc.getLong("finVentanaEdicionMillis")
+                            ?: (inicio + VENTANA_REVISION_MS),
+                        anulado = anulado,
+                        anuladoEnMillis = anuladoEn,
+                        motivoAnulacion = doc.getString("motivoAnulacion") ?: "",
+                        rutaPdf = doc.getString("rutaPdf")?.takeIf { it.isNotBlank() },
+                        alertaVencidaMostrada = doc.getBoolean("alertaVencidaMostrada") ?: false
+                    )
+                }
+
+                val localesDeOtros = cargarTodosSinPurgar(context).filter { it.uid != uid }
+                val combinados = (remotosVigentes + localesDeOtros).sortedByDescending { it.inicioMillis }
+                reemplazarListaYPurgar(context, combinados)
+                onCambio(cargarTodos(context))
+            }
+    }
+
+    fun observarValoracionesEnNube(
+        context: Context,
+        onCambio: (List<ValoracionAppItem>) -> Unit
+    ): ListenerRegistration {
+        return FirebaseFirestore.getInstance()
+            .collection("valoraciones_app")
+            .orderBy("timestampMillis", Query.Direction.DESCENDING)
+            .limit(30)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) {
+                    onCambio(cargarValoraciones(context))
+                    return@addSnapshotListener
+                }
+                val remotos = snapshot.documents.map { doc ->
+                    ValoracionAppItem(
+                        id = doc.getString("id")?.ifBlank { null } ?: doc.id,
+                        uid = doc.getString("uid") ?: "",
+                        autor = doc.getString("autor") ?: "Cliente TechCorp",
+                        estrellas = (doc.getLong("estrellas") ?: 5L).toInt().coerceIn(1, 5),
+                        comentario = doc.getString("comentario") ?: "",
+                        fechaTexto = doc.getString("fechaTexto") ?: ""
+                    )
+                }
+                if (remotos.isNotEmpty()) {
+                    reemplazarValoraciones(context, remotos)
+                }
+                onCambio(cargarValoraciones(context))
+            }
+    }
+
+    fun reemplazarListaYPurgar(
+        context: Context,
+        lista: List<ServicioActivoItem>,
+        ahoraMillis: Long = System.currentTimeMillis()
+    ) {
+        val vigentes = lista.filter { item ->
+            if (!item.anulado) {
+                true
+            } else {
+                val baseAnulacion = if (item.anuladoEnMillis > 0L) item.anuladoEnMillis else item.inicioMillis
+                (ahoraMillis - baseAnulacion) < EXPIRACION_ANULADOS_MS
+            }
+        }
+        guardarTodos(context, vigentes)
+    }
+
+    fun reemplazarValoraciones(context: Context, lista: List<ValoracionAppItem>) {
+        val arr = JSONArray()
+        lista.forEach { v ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", v.id)
+                    put("uid", v.uid)
+                    put("autor", v.autor)
+                    put("estrellas", v.estrellas)
+                    put("comentario", v.comentario)
+                    put("fechaTexto", v.fechaTexto)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS_SERVICIOS, Context.MODE_PRIVATE).edit {
+            putString(KEY_VALORACIONES_JSON, arr.toString())
+        }
+    }
+
     fun duracionMillisPorServicio(servicio: String, semanas: Int): Long {
         val lower = servicio.lowercase()
         return when {
@@ -105,7 +315,10 @@ object ServiciosActivosManager {
         }
     }
 
-    fun limpiarAnuladosExpirados(context: Context, ahoraMillis: Long = System.currentTimeMillis()): List<ServicioActivoItem> {
+    fun limpiarAnuladosExpirados(
+        context: Context,
+        ahoraMillis: Long = System.currentTimeMillis()
+    ): List<ServicioActivoItem> {
         val todos = cargarTodosSinPurgar(context)
         val vigentes = todos.filter { item ->
             if (!item.anulado) {
@@ -189,10 +402,9 @@ object ServiciosActivosManager {
             }
             arr.put(obj)
         }
-        context.getSharedPreferences(PREFS_SERVICIOS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_SERVICIOS_JSON, arr.toString())
-            .apply()
+        context.getSharedPreferences(PREFS_SERVICIOS, Context.MODE_PRIVATE).edit {
+            putString(KEY_SERVICIOS_JSON, arr.toString())
+        }
     }
 
     fun registrarServicioEmitido(
@@ -232,6 +444,7 @@ object ServiciosActivosManager {
         val actual = cargarTodos(context).toMutableList()
         actual.add(0, nuevo)
         guardarTodos(context, actual)
+        sincronizarServicioEnFirestore(nuevo)
         return nuevo
     }
 
@@ -244,6 +457,7 @@ object ServiciosActivosManager {
         val ahora = System.currentTimeMillis()
         var ok = false
         var msg = "No se pudo editar el servicio."
+        var editado: ServicioActivoItem? = null
         val actualizada = cargarTodos(context).map { item ->
             if (item.id == id) {
                 if (item.anulado) {
@@ -255,16 +469,21 @@ object ServiciosActivosManager {
                 } else {
                     ok = true
                     msg = "Servicio actualizado dentro del plazo de 1 hora."
-                    item.copy(
+                    val actualizado = item.copy(
                         servicio = nuevoServicio.trim().ifBlank { item.servicio },
                         direccion = nuevaDireccion.trim().ifBlank { item.direccion }
                     )
+                    editado = actualizado
+                    actualizado
                 }
             } else {
                 item
             }
         }
-        if (ok) guardarTodos(context, actualizada)
+        if (ok) {
+            guardarTodos(context, actualizada)
+            editado?.let { sincronizarServicioEnFirestore(it) }
+        }
         return ok to msg
     }
 
@@ -276,6 +495,7 @@ object ServiciosActivosManager {
         val ahora = System.currentTimeMillis()
         var ok = false
         var msg = "No se pudo anular el servicio."
+        var anuladoItem: ServicioActivoItem? = null
         val actualizada = cargarTodos(context).map { item ->
             if (item.id == id) {
                 if (item.anulado) {
@@ -287,38 +507,55 @@ object ServiciosActivosManager {
                 } else {
                     ok = true
                     msg = "Servicio anulado y movido a Servicios Anulados (expira en 10 días)."
-                    item.copy(
+                    val actualizado = item.copy(
                         anulado = true,
                         anuladoEnMillis = ahora,
                         motivoAnulacion = motivo.trim()
                     )
+                    anuladoItem = actualizado
+                    actualizado
                 }
             } else {
                 item
             }
         }
-        if (ok) guardarTodos(context, actualizada)
+        if (ok) {
+            guardarTodos(context, actualizada)
+            anuladoItem?.let { sincronizarServicioEnFirestore(it) }
+        }
         return ok to msg
     }
 
     fun marcarAlertaMostrada(context: Context, id: String) {
-        val actual = cargarTodos(context).map {
-            if (it.id == id) it.copy(alertaVencidaMostrada = true) else it
-        }
-        guardarTodos(context, actual)
-    }
-
-    fun renovarServicio(context: Context, id: String, extraMillis: Long = TimeUnit.DAYS.toMillis(1)) {
-        val ahora = System.currentTimeMillis()
+        var modificado: ServicioActivoItem? = null
         val actual = cargarTodos(context).map {
             if (it.id == id) {
-                val base = maxOf(it.finMillis, ahora)
-                it.copy(finMillis = base + extraMillis, alertaVencidaMostrada = false)
+                val upd = it.copy(alertaVencidaMostrada = true)
+                modificado = upd
+                upd
             } else {
                 it
             }
         }
         guardarTodos(context, actual)
+        modificado?.let { sincronizarServicioEnFirestore(it) }
+    }
+
+    fun renovarServicio(context: Context, id: String, extraMillis: Long = TimeUnit.DAYS.toMillis(1)) {
+        val ahora = System.currentTimeMillis()
+        var renovado: ServicioActivoItem? = null
+        val actual = cargarTodos(context).map {
+            if (it.id == id) {
+                val base = maxOf(it.finMillis, ahora)
+                val upd = it.copy(finMillis = base + extraMillis, alertaVencidaMostrada = false)
+                renovado = upd
+                upd
+            } else {
+                it
+            }
+        }
+        guardarTodos(context, actual)
+        renovado?.let { sincronizarServicioEnFirestore(it) }
     }
 
     fun cargarValoraciones(context: Context): List<ValoracionAppItem> {
@@ -356,10 +593,11 @@ object ServiciosActivosManager {
         val limpioEstrellas = estrellas.coerceIn(1, 5)
         val limpioComentario = comentario.trim()
         val fecha = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+        val autorLimpio = autor.trim().ifBlank { "Usuario TechCorp" }
         val item = ValoracionAppItem(
             id = "val_${System.currentTimeMillis()}_${(100..999).random()}",
             uid = uid,
-            autor = autor.trim().ifBlank { "Cliente TechCorp" },
+            autor = autorLimpio,
             estrellas = limpioEstrellas,
             comentario = limpioComentario,
             fechaTexto = fecha
@@ -367,39 +605,26 @@ object ServiciosActivosManager {
 
         val actual = cargarValoraciones(context).toMutableList()
         actual.add(0, item)
-        val arr = JSONArray()
-        actual.forEach { v ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", v.id)
-                    put("uid", v.uid)
-                    put("autor", v.autor)
-                    put("estrellas", v.estrellas)
-                    put("comentario", v.comentario)
-                    put("fechaTexto", v.fechaTexto)
-                }
-            )
-        }
-        context.getSharedPreferences(PREFS_SERVICIOS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_VALORACIONES_JSON, arr.toString())
-            .apply()
+        reemplazarValoraciones(context, actual)
 
-        try {
-            FirebaseFirestore.getInstance()
-                .collection("valoraciones_app")
-                .document(item.id)
-                .set(
-                    mapOf(
-                        "uid" to item.uid,
-                        "autor" to item.autor,
-                        "estrellas" to item.estrellas,
-                        "comentario" to item.comentario,
-                        "fechaTexto" to item.fechaTexto,
-                        "timestampMillis" to System.currentTimeMillis()
+        if (esUidSincronizable(uid)) {
+            try {
+                FirebaseFirestore.getInstance()
+                    .collection("valoraciones_app")
+                    .document(item.id)
+                    .set(
+                        mapOf(
+                            "id" to item.id,
+                            "uid" to item.uid,
+                            "autor" to item.autor,
+                            "estrellas" to item.estrellas,
+                            "comentario" to item.comentario,
+                            "fechaTexto" to item.fechaTexto,
+                            "timestampMillis" to System.currentTimeMillis()
+                        )
                     )
-                )
-        } catch (_: Exception) {
+            } catch (_: Exception) {
+            }
         }
 
         return item
@@ -438,70 +663,6 @@ fun abrirPdfComprobante(context: Context, rutaPdf: String) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Abrir comprobante PDF"))
-    } catch (_: Exception) {
-    }
-}
-
-fun enviarComprobantePorCorreo(
-    context: Context,
-    rutaPdf: String,
-    correoDestino: String,
-    tipoComprobante: String,
-    cliente: String,
-    detalle: String
-) {
-    try {
-        val archivo = File(rutaPdf)
-        if (!archivo.exists()) return
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            archivo
-        )
-        val destinoLimpio = correoDestino.trim()
-        val asunto = "TechCorp — $tipoComprobante electrónica ($cliente)"
-        val cuerpo = "Hola ${cliente.ifBlank { "cliente" }},\n\nAdjuntamos tu $tipoComprobante en PDF correspondiente a: $detalle.\n\nSaludos,\nTechCorp"
-
-        val intentCorreo = Intent(Intent.ACTION_SEND).apply {
-            type = "message/rfc822"
-            if (destinoLimpio.isNotBlank()) {
-                putExtra(Intent.EXTRA_EMAIL, arrayOf(destinoLimpio))
-            }
-            putExtra(Intent.EXTRA_SUBJECT, asunto)
-            putExtra(Intent.EXTRA_TEXT, cuerpo)
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-        val intentGmail = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            setPackage("com.google.android.gm")
-            if (destinoLimpio.isNotBlank()) {
-                putExtra(Intent.EXTRA_EMAIL, arrayOf(destinoLimpio))
-            }
-            putExtra(Intent.EXTRA_SUBJECT, asunto)
-            putExtra(Intent.EXTRA_TEXT, cuerpo)
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-        if (intentGmail.resolveActivity(context.packageManager) != null) {
-            context.startActivity(intentGmail)
-        } else if (intentCorreo.resolveActivity(context.packageManager) != null) {
-            context.startActivity(intentCorreo)
-        } else {
-            val intentCompartirPdf = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                if (destinoLimpio.isNotBlank()) {
-                    putExtra(Intent.EXTRA_EMAIL, arrayOf(destinoLimpio))
-                }
-                putExtra(Intent.EXTRA_SUBJECT, asunto)
-                putExtra(Intent.EXTRA_TEXT, cuerpo)
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intentCompartirPdf, "Enviar comprobante por correo"))
-        }
     } catch (_: Exception) {
     }
 }
@@ -707,8 +868,12 @@ fun VistaServiciosActivos(
     var editDireccionTexto by remember { mutableStateOf("") }
     var mensajeReglaPopUp by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(usuarioActualUid) {
+    DisposableEffect(usuarioActualUid) {
         servicios = ServiciosActivosManager.cargarTodos(context)
+        val reg = ServiciosActivosManager.observarServiciosUsuarioEnNube(context, usuarioActualUid) { actualizados ->
+            servicios = actualizados
+        }
+        onDispose { reg?.remove() }
     }
 
     LaunchedEffect(Unit) {
@@ -1088,8 +1253,12 @@ fun VistaServiciosAnulados(
     val context = LocalContext.current
     var servicios by remember { mutableStateOf(ServiciosActivosManager.cargarTodos(context)) }
 
-    LaunchedEffect(usuarioActualUid) {
+    DisposableEffect(usuarioActualUid) {
         servicios = ServiciosActivosManager.cargarTodos(context)
+        val reg = ServiciosActivosManager.observarServiciosUsuarioEnNube(context, usuarioActualUid) { actualizados ->
+            servicios = actualizados
+        }
+        onDispose { reg?.remove() }
     }
 
     LaunchedEffect(Unit) {
@@ -1215,18 +1384,170 @@ fun BloqueValoranosProduccion(
     urlExternaValoracion: String = "https://play.google.com/store"
 ) {
     val context = LocalContext.current
+    val sesionValida = usuarioActualUid.isNotBlank() &&
+            !usuarioActualUid.startsWith("offline_") &&
+            usuarioActualUid != "invitado" &&
+            usuarioActualUid != "anonimo"
+
+    if (!sesionValida) {
+        ContenedorSeccionEstilizado(
+            titulo = "Valoranos",
+            subtitulo = "COMUNIDAD TECHCORP // SESIÓN REQUERIDA"
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = TechSurfaceDark,
+                border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.45f))
+            ) {
+                Text(
+                    text = "Inicia sesión con tu cuenta para ver y publicar valoraciones de la comunidad.",
+                    fontSize = 13.sp,
+                    color = TechTextMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        }
+        return
+    }
+
+    val nombreUsuarioVisible = nombreUsuario.trim().ifBlank { "Usuario TechCorp" }
     var valoraciones by remember { mutableStateOf(ServiciosActivosManager.cargarValoraciones(context)) }
     var estrellasSel by remember { mutableIntStateOf(5) }
     var comentario by remember { mutableStateOf("") }
-    var mensajeEnvio by remember { mutableStateOf("") }
+
+    var mostrarPopupValoracion by remember { mutableStateOf(false) }
+    var tituloPopupValoracion by remember { mutableStateOf("") }
+    var mensajePopupValoracion by remember { mutableStateOf("") }
+    var detallePopupValoracion by remember { mutableStateOf("") }
+    var esExitoPopupValoracion by remember { mutableStateOf(false) }
+
+    DisposableEffect(usuarioActualUid) {
+        valoraciones = ServiciosActivosManager.cargarValoraciones(context)
+        val reg = ServiciosActivosManager.observarValoracionesEnNube(context) { actualizadas ->
+            valoraciones = actualizadas
+        }
+        onDispose { reg.remove() }
+    }
 
     val promedio = remember(valoraciones) {
         if (valoraciones.isEmpty()) 5.0 else valoraciones.map { it.estrellas }.average()
     }
 
+    if (mostrarPopupValoracion) {
+        val colorAcento = if (esExitoPopupValoracion) TechCyanAccent else TechAmberWarn
+        val gradienteCabecera = if (esExitoPopupValoracion) {
+            Brush.horizontalGradient(listOf(Color(0xFF2E1065), TechPurplePrimary, Color(0xFF0369A1)))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFF2E1065), Color(0xFF4C1D95), Color(0xFF78350F)))
+        }
+
+        AlertDialog(
+            onDismissRequest = { mostrarPopupValoracion = false },
+            containerColor = TechSurfaceDark,
+            titleContentColor = Color.White,
+            textContentColor = TechTextLight,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(BorderStroke(1.5.dp, colorAcento), RoundedCornerShape(16.dp)),
+            title = null,
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(gradienteCabecera)
+                            .border(BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tituloPopupValoracion,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "✕",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(TechCardDark.copy(alpha = 0.45f))
+                                .clickable { mostrarPopupValoracion = false }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TechCardDark,
+                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = mensajePopupValoracion,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (esExitoPopupValoracion) TechSuccessGreen else TechAmberWarn
+                            )
+                            if (detallePopupValoracion.isNotBlank()) {
+                                HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                                Text(
+                                    text = detallePopupValoracion,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    color = Color(0xFFE0F2FE)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Button(
+                            onClick = { mostrarPopupValoracion = false },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                            border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Aceptar",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
     ContenedorSeccionEstilizado(
         titulo = "Valoranos",
-        subtitulo = "RESEÑAS CONSISTENTES // PRODUCCIÓN TECHCORP"
+        subtitulo = "OPINIONES DE LA COMUNIDAD // TECHCORP"
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1242,7 +1563,7 @@ fun BloqueValoranosProduccion(
                     color = TechAmberWarn
                 )
                 Text(
-                    text = "${valoraciones.size} valoración(es) registradas en persistencia",
+                    text = "${valoraciones.size} valoración(es) de la comunidad",
                     fontSize = 12.sp,
                     color = TechTextMuted
                 )
@@ -1279,8 +1600,8 @@ fun BloqueValoranosProduccion(
         Spacer(Modifier.height(12.dp))
         CampoMaterialTech(
             valor = comentario,
-            onValorChange = { comentario = it; mensajeEnvio = "" },
-            etiqueta = "¿Por qué sí o por qué no? (tu comentario)",
+            onValorChange = { comentario = it },
+            etiqueta = "Tu comentario (mínimo 10 letras)",
             icono = Icons.Outlined.RateReview,
             unaLinea = false
         )
@@ -1288,20 +1609,37 @@ fun BloqueValoranosProduccion(
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = {
-                if (comentario.trim().length < 3) {
-                    mensajeEnvio = "Escribe un breve comentario de por qué sí o por qué no (mín. 3 caracteres)."
+                val textoLimpio = comentario.trim()
+                val cantidadLetras = textoLimpio.count { it.isLetter() }
+                if (textoLimpio.isEmpty()) {
+                    esExitoPopupValoracion = false
+                    tituloPopupValoracion = "Comentario Vacío"
+                    mensajePopupValoracion = "Tienes que rellenar el mensaje de tu comentario."
+                    detallePopupValoracion = "Escribe tu opinión con al menos 10 letras antes de enviar."
+                    mostrarPopupValoracion = true
+                    return@Button
+                }
+                if (cantidadLetras < 10) {
+                    esExitoPopupValoracion = false
+                    tituloPopupValoracion = "Mínimo 10 Letras"
+                    mensajePopupValoracion = "Tu comentario debe tener al menos 10 letras (llevas $cantidadLetras)."
+                    detallePopupValoracion = "Completa el mensaje hasta alcanzar un mínimo de 10 letras."
+                    mostrarPopupValoracion = true
                     return@Button
                 }
                 ServiciosActivosManager.guardarValoracion(
                     context = context,
                     uid = usuarioActualUid,
-                    autor = nombreUsuario,
+                    autor = nombreUsuarioVisible,
                     estrellas = estrellasSel,
                     comentario = comentario
                 )
-                valoraciones = ServiciosActivosManager.cargarValoraciones(context)
                 comentario = ""
-                mensajeEnvio = "✓ ¡Gracias! Valoración guardada de forma persistente."
+                esExitoPopupValoracion = true
+                tituloPopupValoracion = "Valoración Publicada"
+                mensajePopupValoracion = "¡Gracias! Tu valoración ya es visible para la comunidad."
+                detallePopupValoracion = "Se registró con $estrellasSel estrella(s) y fecha/hora actual."
+                mostrarPopupValoracion = true
             },
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
@@ -1325,21 +1663,31 @@ fun BloqueValoranosProduccion(
             Text("Abrir Encuesta / Tienda Externa", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TechCyanAccent)
         }
 
-        if (mensajeEnvio.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = mensajeEnvio,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (mensajeEnvio.startsWith("✓")) TechSuccessGreen else TechAmberWarn
-            )
-        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Comentarios de la comunidad",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFD8B4FE)
+        )
+        Spacer(Modifier.height(6.dp))
 
-        if (valoraciones.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            Text("Comentarios recientes", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD8B4FE))
-            Spacer(Modifier.height(6.dp))
-            valoraciones.take(5).forEach { v ->
+        if (valoraciones.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = TechSurfaceDark,
+                border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.4f))
+            ) {
+                Text(
+                    text = "Aún no hay comentarios publicados.",
+                    fontSize = 13.sp,
+                    color = TechTextMuted,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else {
+            valoraciones.forEach { v ->
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     shape = RoundedCornerShape(10.dp),
@@ -1347,9 +1695,22 @@ fun BloqueValoranosProduccion(
                     border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.4f))
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(v.autor, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            Text("★".repeat(v.estrellas), fontSize = 13.sp, color = TechAmberWarn)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "@${v.autor.removePrefix("@")}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "★".repeat(v.estrellas) + "☆".repeat(5 - v.estrellas),
+                                fontSize = 13.sp,
+                                color = TechAmberWarn
+                            )
                         }
                         Text(v.comentario, fontSize = 13.sp, color = TechTextLight)
                         Text(v.fechaTexto, fontSize = 11.sp, color = TechTextMuted)

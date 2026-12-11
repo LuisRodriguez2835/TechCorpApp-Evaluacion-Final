@@ -9,8 +9,12 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Environment
 import android.util.Patterns
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.techcorpapp.ServicioActivoItem
+import com.example.techcorpapp.ServiciosActivosManager
+import com.example.techcorpapp.ValoracionAppItem
 import com.example.techcorpapp.data.PerfilUsuarioData
 import com.example.techcorpapp.data.RegistroContactoItem
 import com.example.techcorpapp.data.RegistroCotizacionItem
@@ -51,7 +55,9 @@ data class TechCorpUiState(
     val tasaUsdPorPen: Double? = null,
     val estadoApiRest: String = "",
     val historialCotizaciones: List<RegistroCotizacionItem> = emptyList(),
-    val historialTickets: List<RegistroTicketItem> = emptyList()
+    val historialTickets: List<RegistroTicketItem> = emptyList(),
+    val serviciosUsuario: List<ServicioActivoItem> = emptyList(),
+    val valoracionesApp: List<ValoracionAppItem> = emptyList()
 )
 
 class TechCorpViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,6 +72,8 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         "Contactos",
         "Comprobantes",
         "Servicios Activos",
+        "Servicios Anulados",
+        "Valoranos",
         "Editar Perfil",
         "Soporte"
     )
@@ -79,7 +87,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         "Salarios",
         "Comprobantes",
         "Servicios Activos",
+        "Servicios Anulados",
         "Soporte",
+        "Valoranos",
         "Editar Perfil"
     )
 
@@ -244,7 +254,7 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
 
     private fun guardarSeccionPersistida(seccion: String) {
         if (seccion in seccionesValidas) {
-            prefs.edit().putString("ultima_seccion", seccion).apply()
+            prefs.edit { putString("ultima_seccion", seccion) }
         }
     }
 
@@ -269,7 +279,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             historialSalarios = repository.obtenerSalariosLocales(),
             historialContactos = repository.obtenerContactosLocales(),
             historialCotizaciones = repository.obtenerCotizacionesLocales(),
-            historialTickets = repository.obtenerTicketsLocales()
+            historialTickets = repository.obtenerTicketsLocales(),
+            serviciosUsuario = ServiciosActivosManager.cargarTodos(appContext),
+            valoracionesApp = ServiciosActivosManager.cargarValoraciones(appContext)
         )
     )
     val uiState: StateFlow<TechCorpUiState> = _uiState.asStateFlow()
@@ -278,22 +290,35 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
     private var contactosListener: ListenerRegistration? = null
     private var cotizacionesListener: ListenerRegistration? = null
     private var ticketsListener: ListenerRegistration? = null
+    private var serviciosListener: ListenerRegistration? = null
+    private var valoracionesListener: ListenerRegistration? = null
+    private var perfilListener: ListenerRegistration? = null
 
     init {
         guardarSeccionPersistida(_uiState.value.seccionActual)
         if (sesionActivaInicial) {
-            iniciarListenersAutenticados()
+            iniciarListenersAutenticados(uidInicial)
             repository.obtenerPerfilUsuario(uidInicial, correoInicial) { perfil ->
                 _uiState.update { it.copy(perfilUsuario = perfil) }
             }
             if (tieneConexionInternet()) {
+                if (uidInicial.isNotBlank()) {
+                    repository.registrarYLimitarSesionesActivas(uidInicial)
+                }
                 repository.sincronizarTodoOffline()
             }
         }
         sincronizarTipoCambioUsd()
     }
 
-    private fun iniciarListenersAutenticados() {
+    fun sincronizarServicioEmitido(item: ServicioActivoItem) {
+        repository.guardarServicioEnNube(item)
+        _uiState.update {
+            it.copy(serviciosUsuario = ServiciosActivosManager.cargarTodos(appContext))
+        }
+    }
+
+    private fun iniciarListenersAutenticados(uidActiva: String = repository.obtenerUidActivo()) {
         detenerListenersAutenticados()
         try {
             salariosListener = repository.observarUltimosSalarios { lista ->
@@ -316,6 +341,43 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(historialTickets = lista) }
                 }
             }
+            if (uidActiva.isNotBlank()) {
+                serviciosListener = ServiciosActivosManager.observarServiciosUsuarioEnNube(
+                    context = appContext,
+                    uid = uidActiva
+                ) { listaServicios ->
+                    _uiState.update { it.copy(serviciosUsuario = listaServicios) }
+                }
+                perfilListener = repository.observarPerfilUsuario(
+                    uid = uidActiva,
+                    correoFallback = _uiState.value.perfilUsuario?.correo
+                        ?: _uiState.value.usuarioActual?.email
+                        ?: repository.obtenerCorreoActivo().orEmpty()
+                ) { perfilRemoto ->
+                    _uiState.update { state ->
+                        val contactosActualizados = if (perfilRemoto.fotoBase64.isNotBlank()) {
+                            state.historialContactos.map { item ->
+                                if (item.uid == perfilRemoto.uid) {
+                                    item.copy(fotoBase64 = perfilRemoto.fotoBase64)
+                                } else {
+                                    item
+                                }
+                            }
+                        } else {
+                            state.historialContactos
+                        }
+                        state.copy(
+                            perfilUsuario = perfilRemoto,
+                            historialContactos = contactosActualizados
+                        )
+                    }
+                }
+            }
+            valoracionesListener = ServiciosActivosManager.observarValoracionesEnNube(
+                context = appContext
+            ) { listaVal ->
+                _uiState.update { it.copy(valoracionesApp = listaVal) }
+            }
         } catch (_: Exception) {
         }
     }
@@ -329,6 +391,12 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
         cotizacionesListener = null
         ticketsListener?.remove()
         ticketsListener = null
+        serviciosListener?.remove()
+        serviciosListener = null
+        valoracionesListener?.remove()
+        valoracionesListener = null
+        perfilListener?.remove()
+        perfilListener = null
     }
 
     fun sincronizarSalariosOffline(onAviso: (String) -> Unit = {}) {
@@ -341,6 +409,13 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             onAviso("Sin conexión a internet: solo puedes revisar los datos ya registrados en el dispositivo.")
             return
         }
+        val uidActual = _uiState.value.perfilUsuario?.uid
+            ?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.usuarioActual?.uid
+            ?: repository.obtenerUidActivo()
+        if (uidActual.isNotBlank()) {
+            repository.registrarYLimitarSesionesActivas(uidActual)
+        }
         repository.sincronizarTodoOffline()
         repository.sincronizarSalariosPendientes { actualizados, cantidad ->
             _uiState.update {
@@ -348,7 +423,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                     historialSalarios = actualizados,
                     historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos },
                     historialCotizaciones = repository.obtenerCotizacionesLocales().ifEmpty { it.historialCotizaciones },
-                    historialTickets = repository.obtenerTicketsLocales().ifEmpty { it.historialTickets }
+                    historialTickets = repository.obtenerTicketsLocales().ifEmpty { it.historialTickets },
+                    serviciosUsuario = ServiciosActivosManager.cargarTodos(appContext),
+                    valoracionesApp = ServiciosActivosManager.cargarValoraciones(appContext)
                 )
             }
             if (cantidad > 0) {
@@ -441,7 +518,8 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                 historialSalarios = emptyList(),
                 historialContactos = emptyList(),
                 historialCotizaciones = emptyList(),
-                historialTickets = emptyList()
+                historialTickets = emptyList(),
+                serviciosUsuario = emptyList()
             )
         }
     }
@@ -479,7 +557,8 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                         historialSalarios = emptyList(),
                         historialContactos = emptyList(),
                         historialCotizaciones = emptyList(),
-                        historialTickets = emptyList()
+                        historialTickets = emptyList(),
+                        serviciosUsuario = emptyList()
                     )
                 }
                 onEliminacionCompletada()
@@ -634,7 +713,13 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
             }
             onEstadoCarga(false)
             val userActual = repository.obtenerUsuarioActual()
-            if (userActual != null) {
+            val uidLogueado = perfil.uid.ifBlank { userActual?.uid.orEmpty() }
+            if (uidLogueado.isNotBlank()) {
+                if (tieneConexionInternet()) {
+                    repository.registrarYLimitarSesionesActivas(uidLogueado)
+                }
+                iniciarListenersAutenticados(uidLogueado)
+            } else if (userActual != null) {
                 iniciarListenersAutenticados()
             }
             guardarSeccionPersistida("Inicio")
@@ -651,7 +736,9 @@ class TechCorpViewModel(application: Application) : AndroidViewModel(application
                     historialSalarios = repository.obtenerSalariosLocales().ifEmpty { it.historialSalarios },
                     historialContactos = repository.obtenerContactosLocales().ifEmpty { it.historialContactos },
                     historialCotizaciones = repository.obtenerCotizacionesLocales().ifEmpty { it.historialCotizaciones },
-                    historialTickets = repository.obtenerTicketsLocales().ifEmpty { it.historialTickets }
+                    historialTickets = repository.obtenerTicketsLocales().ifEmpty { it.historialTickets },
+                    serviciosUsuario = ServiciosActivosManager.cargarTodos(appContext),
+                    valoracionesApp = ServiciosActivosManager.cargarValoraciones(appContext)
                 )
             }
         }

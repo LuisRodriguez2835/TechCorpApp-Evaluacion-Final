@@ -11,15 +11,59 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +76,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import androidx.lifecycle.viewModelScope
 import com.example.techcorpapp.data.ComprobantePdfGenerator
 import com.example.techcorpapp.data.DatosComprobantePdf
 import com.example.techcorpapp.data.EstadoConsultaSunat
@@ -53,7 +96,6 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-// Backend en Render (funciona con datos móviles y cualquier red):
 private const val URL_BACKEND_CORREO = "https://techcorp-mail-api.onrender.com/api/enviar-comprobante"
 
 data class BorradorComprobanteCotizador(
@@ -63,7 +105,8 @@ data class BorradorComprobanteCotizador(
     val direccion: String,
     val servicioDetalle: String,
     val montoPen: Double,
-    val semanas: Int
+    val semanas: Int,
+    val esGuiaCotizacion: Boolean = false
 )
 
 object ComprobantesPrefillStore {
@@ -87,6 +130,18 @@ private data class ResumenComprobanteEmitido(
     val fechaEntrega: String,
     val rutaPdf: String
 )
+
+private data class EstadoPopupBootstrap(
+    val esExito: Boolean,
+    val titulo: String,
+    val mensaje: String,
+    val correoDestino: String = ""
+)
+
+private fun limpiarEtiquetaCotizadorComprobante(texto: String, esGuiaCotizacion: Boolean = false): String {
+    val limpio = texto.replace(Regex("\\s*\\(Cotizador\\)", RegexOption.IGNORE_CASE), "").trim()
+    return if (esGuiaCotizacion && limpio.isNotBlank()) "Guía Cotización - $limpio" else limpio
+}
 
 private fun parsearCorreosDestino(texto: String): List<String> {
     return texto
@@ -266,14 +321,15 @@ fun VistaComprobantesYFacturacion(
     correoUsuario: String
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val remoteSource = remember { TechCorpRemoteDataSource() }
 
     val opcionesServicio = remember {
         listOf(
-            OpcionServicioComprobante("Web Corporativa (Cotizador)", 2800.0, 3),
-            OpcionServicioComprobante("App Móvil (Cotizador)", 4500.0, 5),
-            OpcionServicioComprobante("ERP / CRM (Cotizador)", 6800.0, 7),
-            OpcionServicioComprobante("Arquitectura Cloud (Cotizador)", 3600.0, 4),
+            OpcionServicioComprobante("Web Corporativa", 2800.0, 3),
+            OpcionServicioComprobante("App Móvil", 4500.0, 5),
+            OpcionServicioComprobante("ERP / CRM", 6800.0, 7),
+            OpcionServicioComprobante("Arquitectura Cloud", 3600.0, 4),
             OpcionServicioComprobante("Plan SLA Startup Anual", 590.0, 1),
             OpcionServicioComprobante("Plan SLA Business Anual", 1290.0, 1),
             OpcionServicioComprobante("Plan SLA Enterprise Anual", 2690.0, 1),
@@ -287,12 +343,18 @@ fun VistaComprobantesYFacturacion(
         }
     }
 
-    val opcionInicial = remember(borradorInicial) {
+    val conceptoLimpioInicial = remember(borradorInicial) {
+        borradorInicial?.let {
+            limpiarEtiquetaCotizadorComprobante(it.servicioDetalle, it.esGuiaCotizacion)
+        }.orEmpty()
+    }
+
+    val opcionInicial = remember(borradorInicial, conceptoLimpioInicial) {
         if (borradorInicial == null) {
             opcionesServicio.first()
         } else {
             val match = opcionesServicio.firstOrNull { op ->
-                op.nombre != "Otros" && borradorInicial.servicioDetalle.startsWith(op.nombre.substringBefore(" ("))
+                op.nombre != "Otros" && conceptoLimpioInicial.startsWith(op.nombre, ignoreCase = true)
             }
             match ?: opcionesServicio.last { it.nombre == "Otros" }
         }
@@ -313,7 +375,7 @@ fun VistaComprobantesYFacturacion(
     var conceptoOtroTexto by remember {
         mutableStateOf(
             if (borradorInicial != null && opcionInicial.nombre == "Otros") {
-                borradorInicial.servicioDetalle
+                conceptoLimpioInicial
             } else {
                 ""
             }
@@ -352,11 +414,127 @@ fun VistaComprobantesYFacturacion(
     var fechaEntregaHabil by remember { mutableStateOf("") }
     var estadoServicios by remember { mutableStateOf("") }
     var mensajeError by remember { mutableStateOf("") }
-    var avisoSuperiorCorreo by remember { mutableStateOf("") }
-    var avisoEsError by remember { mutableStateOf(false) }
+    var popupBootstrap by remember { mutableStateOf<EstadoPopupBootstrap?>(null) }
     var enviandoCorreo by remember { mutableStateOf(false) }
     var resumenModalExito by remember { mutableStateOf<ResumenComprobanteEmitido?>(null) }
     var procesando by remember { mutableStateOf(false) }
+
+    if (popupBootstrap != null) {
+        val pop = popupBootstrap!!
+        val acentoEstado = if (pop.esExito) TechSuccessGreen else TechErrorRed
+        val gradienteHeader = if (pop.esExito) {
+            Brush.horizontalGradient(listOf(TechPurplePrimary, Color(0xFF0F766E)))
+        } else {
+            Brush.horizontalGradient(listOf(TechPurplePrimary, Color(0xFF991B1B)))
+        }
+
+        AlertDialog(
+            onDismissRequest = { popupBootstrap = null },
+            containerColor = TechSurfaceDark,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(BorderStroke(1.5.dp, TechCyanAccent.copy(alpha = 0.75f)), RoundedCornerShape(16.dp)),
+            title = null,
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(gradienteHeader)
+                            .border(BorderStroke(1.dp, acentoEstado.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (pop.esExito) Icons.Outlined.MarkEmailRead else Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (pop.esExito) TechCyanAccent else Color(0xFFFCA5A5),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = pop.titulo,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "✕",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(TechCardDark.copy(alpha = 0.45f))
+                                .clickable { popupBootstrap = null }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TechCardDark,
+                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = pop.mensaje,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (pop.esExito) acentoEstado else Color(0xFFFCA5A5)
+                            )
+                            if (pop.correoDestino.isNotBlank()) {
+                                Text(
+                                    text = "Destinatario: ${pop.correoDestino}",
+                                    fontSize = 12.sp,
+                                    color = TechCyanAccent.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Button(
+                            onClick = { popupBootstrap = null },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                            border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.75f)),
+                            contentPadding = PaddingValues(horizontal = 32.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Cerrar",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+        )
+    }
 
     if (resumenModalExito != null) {
         val resModal = resumenModalExito!!
@@ -449,12 +627,16 @@ fun VistaComprobantesYFacturacion(
                         OutlinedButton(
                             onClick = {
                                 enviandoCorreo = true
-                                vm.viewModelScope.launch {
+                                scope.launch {
                                     val (ok, msg) = enviarPdfDirectoAlBackend(resModal)
                                     enviandoCorreo = false
                                     resumenModalExito = null
-                                    avisoEsError = !ok
-                                    avisoSuperiorCorreo = msg
+                                    popupBootstrap = EstadoPopupBootstrap(
+                                        esExito = ok,
+                                        titulo = if (ok) "¡Envío completado!" else "No se pudo enviar",
+                                        mensaje = msg,
+                                        correoDestino = resModal.correo
+                                    )
                                 }
                             },
                             enabled = !enviandoCorreo,
@@ -605,57 +787,6 @@ fun VistaComprobantesYFacturacion(
         titulo = "Boletas y Facturas",
         subtitulo = "COMPROBANTES ELECTRÓNICOS & PDF // TECHCORP"
     ) {
-        if (avisoSuperiorCorreo.isNotEmpty()) {
-            val colorAviso = if (avisoEsError) TechAmberWarn else TechSuccessGreen
-            val fondoAviso = if (avisoEsError) Color(0xFF422006).copy(alpha = 0.7f) else Color(0xFF064E3B).copy(alpha = 0.7f)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = fondoAviso,
-                border = BorderStroke(1.2.dp, colorAviso)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = if (avisoEsError) Icons.Outlined.Info else Icons.Outlined.MarkEmailRead,
-                            contentDescription = null,
-                            tint = colorAviso,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = avisoSuperiorCorreo,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorAviso
-                        )
-                    }
-                    Text(
-                        text = "✕",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorAviso,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(TechCardDark.copy(alpha = 0.5f))
-                            .clickable { avisoSuperiorCorreo = "" }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-
         if (estadoServicios.isNotBlank()) {
             Surface(
                 modifier = Modifier
@@ -937,7 +1068,7 @@ fun VistaComprobantesYFacturacion(
         Button(
             onClick = {
                 mensajeError = ""
-                avisoSuperiorCorreo = ""
+                popupBootstrap = null
 
                 if (!vm.refrescarEstadoConexion()) {
                     mensajeError = "Sin conexión a internet: no es posible registrar un nuevo comprobante."
@@ -969,11 +1100,15 @@ fun VistaComprobantesYFacturacion(
                     "Ingresa una dirección válida (mín. 5 caracteres)."
                 } else null
 
-                val conceptoFinal = if (servicioSeleccionado.nombre == "Otros") {
+                val conceptoCrudo = if (servicioSeleccionado.nombre == "Otros") {
                     conceptoOtroTexto.trim()
                 } else {
                     servicioSeleccionado.nombre
                 }
+                val conceptoFinal = limpiarEtiquetaCotizadorComprobante(
+                    texto = conceptoCrudo,
+                    esGuiaCotizacion = borradorInicial?.esGuiaCotizacion == true
+                )
 
                 val eCon = if (servicioSeleccionado.nombre == "Otros" && conceptoFinal.length < 4) {
                     "Escribe el detalle de 'Otros' (mín. 4 caracteres)."
@@ -1007,7 +1142,7 @@ fun VistaComprobantesYFacturacion(
                 val primerCorreo = listaDestinos.first()
 
                 procesando = true
-                vm.viewModelScope.launch {
+                scope.launch {
                     val resFecha = remoteSource.calcularFechaEntregaDiasHabilesPeru(semanas)
                     val fechaCalc = resFecha.data ?: "Por coordinar"
 
@@ -1041,7 +1176,7 @@ fun VistaComprobantesYFacturacion(
                             ?.takeIf { it.isNotBlank() }
                             ?: vm.uiState.value.usuarioActual?.uid.orEmpty()
 
-                        ServiciosActivosManager.registrarServicioEmitido(
+                        val nuevoSrv = ServiciosActivosManager.registrarServicioEmitido(
                             context = context,
                             uid = uidActivo,
                             tipoComprobante = tipoComprobante,
@@ -1054,6 +1189,7 @@ fun VistaComprobantesYFacturacion(
                             correo = listaDestinos.joinToString(", "),
                             direccion = dirCalc
                         )
+                        vm.sincronizarServicioEmitido(nuevoSrv)
 
                         resumenModalExito = ResumenComprobanteEmitido(
                             tipo = tipoComprobante,
