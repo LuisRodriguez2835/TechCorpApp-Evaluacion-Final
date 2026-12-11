@@ -360,44 +360,10 @@ class TechCorpRepository(
         }
 
         val correoLimpio = correo.trim()
-        val existeLocal = try {
-            localDb?.obtenerUsuarioOfflinePorCorreo(correoLimpio) != null
-        } catch (_: Exception) {
-            false
-        }
-
-        val enviarEnlaceAuth: () -> Unit = {
-            auth.sendPasswordResetEmail(correoLimpio)
-                .addOnSuccessListener { onExito() }
-                .addOnFailureListener { e ->
-                    onError(formatearErrorFirebase(e, 400, "Envío de enlace de recuperación"))
-                }
-        }
-
-        db.collection("usuarios")
-            .whereEqualTo("correo", correoLimpio)
-            .limit(1)
-            .get()
-            .addOnSuccessListener { snapshot ->
-                val existeEnFirestore = snapshot != null && !snapshot.isEmpty
-                if (existeEnFirestore || existeLocal) {
-                    enviarEnlaceAuth()
-                } else {
-                    onError(
-                        "No es posible restablecer la contraseña: no existen datos de cuenta registrados con este correo en TechCorpApp."
-                    )
-                }
-            }
+        auth.sendPasswordResetEmail(correoLimpio)
+            .addOnSuccessListener { onExito() }
             .addOnFailureListener { e ->
-                if (esErrorDeRed(e)) {
-                    onError("No es posible enviar el enlace de restablecimiento sin conexión a Internet.")
-                } else if (existeLocal) {
-                    enviarEnlaceAuth()
-                } else {
-                    onError(
-                        "No es posible restablecer la contraseña: no existen datos de cuenta registrados con este correo en TechCorpApp."
-                    )
-                }
+                onError(formatearErrorFirebase(e, 400, "Envío de enlace de recuperación"))
             }
     }
 
