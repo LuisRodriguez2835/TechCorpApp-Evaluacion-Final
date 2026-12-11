@@ -115,6 +115,161 @@ private const val WHATSAPP_NUMERO_FORMATO = "+51 987 654 321"
 private const val MAX_CAMBIOS_USUARIO_FACEBOOK = 2
 private const val VENTANA_CAMBIO_USUARIO_MS = 60L * 24L * 60L * 60L * 1000L
 
+enum class TechCorpPopupTipo {
+    EXITO,
+    ADVERTENCIA,
+    ERROR
+}
+
+@Composable
+internal fun TechCorpPopupCard(
+    titulo: String,
+    mensaje: String,
+    detalle: String = "",
+    tipo: TechCorpPopupTipo = TechCorpPopupTipo.EXITO,
+    textoBoton: String = "Aceptar",
+    onDismiss: () -> Unit
+) {
+    val colorAcento = when (tipo) {
+        TechCorpPopupTipo.EXITO -> TechCyanAccent
+        TechCorpPopupTipo.ADVERTENCIA -> TechAmberWarn
+        TechCorpPopupTipo.ERROR -> TechErrorRed
+    }
+    val colorTextoMensaje = when (tipo) {
+        TechCorpPopupTipo.EXITO -> TechSuccessGreen
+        TechCorpPopupTipo.ADVERTENCIA -> TechAmberWarn
+        TechCorpPopupTipo.ERROR -> TechErrorRed
+    }
+    val icono = when (tipo) {
+        TechCorpPopupTipo.EXITO -> Icons.Outlined.CheckCircle
+        TechCorpPopupTipo.ADVERTENCIA -> Icons.Outlined.Info
+        TechCorpPopupTipo.ERROR -> Icons.Outlined.ErrorOutline
+    }
+    val gradienteCabecera = when (tipo) {
+        TechCorpPopupTipo.EXITO -> Brush.horizontalGradient(
+            listOf(Color(0xFF2E1065), TechPurplePrimary, Color(0xFF0369A1))
+        )
+        TechCorpPopupTipo.ADVERTENCIA -> Brush.horizontalGradient(
+            listOf(Color(0xFF2E1065), Color(0xFF4C1D95), Color(0xFF78350F))
+        )
+        TechCorpPopupTipo.ERROR -> Brush.horizontalGradient(
+            listOf(Color(0xFF2E1065), Color(0xFF581C87), Color(0xFF7F1D1D))
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = TechSurfaceDark,
+        titleContentColor = Color.White,
+        textContentColor = TechTextLight,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(BorderStroke(1.5.dp, colorAcento), RoundedCornerShape(16.dp)),
+        title = null,
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(gradienteCabecera)
+                        .border(BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = icono,
+                            contentDescription = null,
+                            tint = colorAcento,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = titulo,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "✕",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(TechCardDark.copy(alpha = 0.45f))
+                            .clickable { onDismiss() }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = TechCardDark,
+                    border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = mensaje,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorTextoMensaje
+                        )
+                        if (detalle.isNotBlank()) {
+                            HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
+                            Text(
+                                text = detalle,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = Color(0xFFE0F2FE)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
+                        border = BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)),
+                        contentPadding = PaddingValues(horizontal = 30.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = textoBoton,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
 class ServiciosActivosFragment : Fragment() {
     private val vm: TechCorpViewModel by activityViewModels()
 
@@ -2077,7 +2232,7 @@ fun VistaNosotros(onNavegar: (String) -> Unit = {}) {
 
     var direccionConsultaGeo by remember { mutableStateOf("Av. Brasil 790, Breña, Lima") }
     var infoGeoTexto by remember { mutableStateOf("Sede Principal Breña • Geocodificación y distancia listas") }
-    var modoMapaIdx by remember { mutableIntStateOf(0) } // 0 = Normal, 1 = Satélite, 2 = Oscuro
+    var modoMapaIdx by remember { mutableIntStateOf(0) }
 
     val estiloMapaOscuro = remember {
         MapStyleOptions(
@@ -2538,8 +2693,12 @@ fun VistaContactos(
     var errorMensaje by remember { mutableStateOf<String?>(null) }
 
     var enviando by remember { mutableStateOf(false) }
-    var enviadoExito by remember { mutableStateOf(false) }
-    var mensajeEstado by remember { mutableStateOf("") }
+
+    var mostrarPopupContacto by remember { mutableStateOf(false) }
+    var tituloPopupContacto by remember { mutableStateOf("") }
+    var mensajePopupContacto by remember { mutableStateOf("") }
+    var detallePopupContacto by remember { mutableStateOf("") }
+    var tipoPopupContacto by remember { mutableStateOf(TechCorpPopupTipo.EXITO) }
 
     var comentarioEditando by remember { mutableStateOf<RegistroContactoItem?>(null) }
     var servicioEdit by remember { mutableStateOf(servicios.first()) }
@@ -2548,6 +2707,16 @@ fun VistaContactos(
     var procesandoCrud by remember { mutableStateOf(false) }
 
     var comentarioEliminando by remember { mutableStateOf<RegistroContactoItem?>(null) }
+
+    if (mostrarPopupContacto) {
+        TechCorpPopupCard(
+            titulo = tituloPopupContacto,
+            mensaje = mensajePopupContacto,
+            detalle = detallePopupContacto,
+            tipo = tipoPopupContacto,
+            onDismiss = { mostrarPopupContacto = false }
+        )
+    }
 
     if (comentarioEditando != null) {
         val itemEditar = comentarioEditando!!
@@ -2659,9 +2828,18 @@ fun VistaContactos(
                                 onErrorMensaje = { errorMensajeEdit = it },
                                 onEstadoCarga = { procesandoCrud = it },
                                 onResultado = { ok, msg ->
-                                    enviadoExito = ok
-                                    mensajeEstado = msg
                                     if (ok) comentarioEditando = null
+                                    tipoPopupContacto = if (ok) TechCorpPopupTipo.EXITO else TechCorpPopupTipo.ERROR
+                                    tituloPopupContacto = if (ok) "¡Comentario actualizado!" else "No pudimos guardar el cambio"
+                                    mensajePopupContacto = if (ok) {
+                                        "Listo, ya actualizamos tu comentario."
+                                    } else {
+                                        msg
+                                    }
+                                    detallePopupContacto = if (ok) {
+                                        "Tu aporte en $servicioEdit ya se ve reflejado para todo el equipo."
+                                    } else ""
+                                    mostrarPopupContacto = true
                                 }
                             )
                         },
@@ -2722,9 +2900,18 @@ fun VistaContactos(
                                 item = itemEliminar,
                                 onEstadoCarga = { procesandoCrud = it },
                                 onResultado = { ok, msg ->
-                                    enviadoExito = ok
-                                    mensajeEstado = msg
                                     if (ok) comentarioEliminando = null
+                                    tipoPopupContacto = if (ok) TechCorpPopupTipo.EXITO else TechCorpPopupTipo.ERROR
+                                    tituloPopupContacto = if (ok) "Comentario eliminado" else "No se pudo eliminar"
+                                    mensajePopupContacto = if (ok) {
+                                        "Tu comentario sobre \"${itemEliminar.servicio}\" se eliminó correctamente."
+                                    } else {
+                                        msg
+                                    }
+                                    detallePopupContacto = if (ok) {
+                                        "Ya no aparecerá en el historial de consultas."
+                                    } else ""
+                                    mostrarPopupContacto = true
                                 }
                             )
                         },
@@ -2856,12 +3043,12 @@ fun VistaContactos(
 
         Button(
             onClick = {
-                mensajeEstado = ""
+                val areaActual = servicioSeleccionado
                 vm.enviarFormularioContacto(
                     nombre = nombre,
                     correo = correo,
                     telefono = telefono,
-                    servicio = servicioSeleccionado,
+                    servicio = areaActual,
                     mensaje = mensaje,
                     onErrorCampos = { eN, eC, eT, eM ->
                         errorNombre = eN
@@ -2871,14 +3058,23 @@ fun VistaContactos(
                     },
                     onEstadoCarga = { enviando = it },
                     onResultado = { ok, texto ->
-                        enviadoExito = ok
-                        mensajeEstado = texto
                         if (ok) {
                             nombre = ""
                             correo = ""
                             telefono = ""
                             mensaje = ""
                         }
+                        tipoPopupContacto = if (ok) TechCorpPopupTipo.EXITO else TechCorpPopupTipo.ERROR
+                        tituloPopupContacto = if (ok) "¡Mensaje enviado!" else "No pudimos enviar tu consulta"
+                        mensajePopupContacto = if (ok) {
+                            "¡Gracias por escribirnos! Ya recibimos tu solicitud."
+                        } else {
+                            texto
+                        }
+                        detallePopupContacto = if (ok) {
+                            "Nuestro equipo de $areaActual la revisará pronto. Si lo necesitas, puedes editarla o borrarla aquí abajo."
+                        } else ""
+                        mostrarPopupContacto = true
                     }
                 )
             },
@@ -2893,23 +3089,6 @@ fun VistaContactos(
                 CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
             } else {
                 Text("Enviar Datos", fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Color.White)
-            }
-        }
-
-        if (mensajeEstado.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = if (enviadoExito) Color(0xFF064E3B).copy(alpha = 0.55f) else Color(0xFF450A0A).copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, if (enviadoExito) TechSuccessGreen else TechErrorRed)
-            ) {
-                Text(
-                    text = mensajeEstado,
-                    style = ParrafoStyle.copy(fontSize = 17.sp, lineHeight = 23.sp),
-                    color = if (enviadoExito) TechSuccessGreen else TechErrorRed,
-                    modifier = Modifier.padding(14.dp)
-                )
             }
         }
 
@@ -3050,9 +3229,13 @@ fun VistaLogin(
     var errorCorreo by remember { mutableStateOf<String?>(null) }
     var errorPassword by remember { mutableStateOf<String?>(null) }
     var errorConfirmar by remember { mutableStateOf<String?>(null) }
-    var errorGeneral by remember { mutableStateOf("") }
-    var avisoExito by remember { mutableStateOf("") }
     var procesando by remember { mutableStateOf(false) }
+
+    var mostrarPopupLogin by remember { mutableStateOf(false) }
+    var tituloPopupLogin by remember { mutableStateOf("") }
+    var mensajePopupLogin by remember { mutableStateOf("") }
+    var detallePopupLogin by remember { mutableStateOf("") }
+    var tipoPopupLogin by remember { mutableStateOf(TechCorpPopupTipo.EXITO) }
 
     val selectorFotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -3061,14 +3244,27 @@ fun VistaLogin(
             val base64 = uriABase64Redimensionado(context, uri)
             if (base64 != null) {
                 fotoBase64 = base64
-                errorGeneral = ""
             } else {
-                errorGeneral = "No se pudo procesar la imagen seleccionada."
+                tipoPopupLogin = TechCorpPopupTipo.ERROR
+                tituloPopupLogin = "No pudimos cargar esa foto"
+                mensajePopupLogin = "Hubo un problema al procesar la imagen que elegiste."
+                detallePopupLogin = "Prueba seleccionando otra fotografía de tu galería."
+                mostrarPopupLogin = true
             }
         }
     }
 
     val previewFoto = remember(fotoBase64) { base64AImageBitmap(fotoBase64) }
+
+    if (mostrarPopupLogin) {
+        TechCorpPopupCard(
+            titulo = tituloPopupLogin,
+            mensaje = mensajePopupLogin,
+            detalle = detallePopupLogin,
+            tipo = tipoPopupLogin,
+            onDismiss = { mostrarPopupLogin = false }
+        )
+    }
 
     ContenedorSeccionEstilizado(
         titulo = if (modoRegistro) "Crear Cuenta" else "Acceso Corporativo",
@@ -3176,7 +3372,7 @@ fun VistaLogin(
 
             CampoMaterialTech(
                 valor = nombreUsuario,
-                onValorChange = { nombreUsuario = it; errorNombre = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+                onValorChange = { nombreUsuario = it; errorNombre = null; vm.limpiarAvisoRuta() },
                 etiqueta = "Nombre y apellido *",
                 icono = Icons.Outlined.Badge,
                 errorTexto = errorNombre
@@ -3185,7 +3381,7 @@ fun VistaLogin(
 
             CampoMaterialTech(
                 valor = usuarioAlias,
-                onValorChange = { usuarioAlias = it; errorUsuario = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+                onValorChange = { usuarioAlias = it; errorUsuario = null; vm.limpiarAvisoRuta() },
                 etiqueta = "Nombre de usuario *",
                 icono = Icons.Outlined.AccountCircle,
                 errorTexto = errorUsuario
@@ -3195,7 +3391,7 @@ fun VistaLogin(
 
         CampoMaterialTech(
             valor = correo,
-            onValorChange = { correo = it; errorCorreo = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+            onValorChange = { correo = it; errorCorreo = null; vm.limpiarAvisoRuta() },
             etiqueta = "Correo electrónico *",
             icono = Icons.Outlined.Email,
             errorTexto = errorCorreo,
@@ -3205,7 +3401,7 @@ fun VistaLogin(
 
         CampoMaterialTech(
             valor = password,
-            onValorChange = { password = it; errorPassword = null; errorGeneral = ""; avisoExito = ""; vm.limpiarAvisoRuta() },
+            onValorChange = { password = it; errorPassword = null; vm.limpiarAvisoRuta() },
             etiqueta = "Contraseña *",
             icono = Icons.Outlined.Lock,
             errorTexto = errorPassword,
@@ -3217,7 +3413,7 @@ fun VistaLogin(
             Spacer(modifier = Modifier.height(14.dp))
             CampoMaterialTech(
                 valor = confirmarPassword,
-                onValorChange = { confirmarPassword = it; errorConfirmar = null; errorGeneral = ""; avisoExito = "" },
+                onValorChange = { confirmarPassword = it; errorConfirmar = null },
                 etiqueta = "Confirmar contraseña *",
                 icono = Icons.Outlined.LockReset,
                 errorTexto = errorConfirmar,
@@ -3230,7 +3426,6 @@ fun VistaLogin(
 
         Button(
             onClick = {
-                avisoExito = ""
                 vm.autenticar(
                     modoRegistro = modoRegistro,
                     nombre = nombreUsuario,
@@ -3247,7 +3442,25 @@ fun VistaLogin(
                         errorConfirmar = eCf
                     },
                     onEstadoCarga = { procesando = it },
-                    onErrorGeneral = { errorGeneral = it }
+                    onErrorGeneral = { msgErr ->
+                        if (msgErr.isNotBlank()) {
+                            val esBloqueo = msgErr.contains("Límite alcanzado", ignoreCase = true) ||
+                                    msgErr.contains("Bloqueado", ignoreCase = true)
+                            tipoPopupLogin = if (esBloqueo) TechCorpPopupTipo.ADVERTENCIA else TechCorpPopupTipo.ERROR
+                            tituloPopupLogin = when {
+                                esBloqueo -> "Acceso pausado por seguridad"
+                                modoRegistro -> "No pudimos crear tu cuenta"
+                                else -> "No pudimos iniciar sesión"
+                            }
+                            mensajePopupLogin = msgErr
+                            detallePopupLogin = if (esBloqueo) {
+                                "Tómate un respiro de 2 minutos o toca \"¿Olvidaste tu contraseña?\" para crear una clave nueva."
+                            } else {
+                                "Revisa que tu correo y contraseña estén bien escritos e inténtalo otra vez."
+                            }
+                            mostrarPopupLogin = true
+                        }
+                    }
                 )
             },
             enabled = !procesando,
@@ -3273,18 +3486,22 @@ fun VistaLogin(
         if (!modoRegistro) {
             TextButton(
                 onClick = {
-                    errorGeneral = ""
-                    avisoExito = ""
                     vm.recuperarPassword(
                         correo = correo,
                         onErrorCorreo = { errC -> errorCorreo = errC },
                         onEstadoCarga = { cargando -> procesando = cargando },
                         onResultado = { ok, msg ->
-                            if (ok) {
-                                avisoExito = msg
+                            tipoPopupLogin = if (ok) TechCorpPopupTipo.EXITO else TechCorpPopupTipo.ERROR
+                            tituloPopupLogin = if (ok) "¡Revisa tu correo!" else "No pudimos enviar el correo"
+                            mensajePopupLogin = if (ok) {
+                                "Te enviamos un enlace a ${correo.trim()} para que cambies tu contraseña."
                             } else {
-                                errorGeneral = msg
+                                msg
                             }
+                            detallePopupLogin = if (ok) {
+                                "Si no lo ves en tu bandeja principal en un minuto, dale un vistazo a la carpeta de spam."
+                            } else ""
+                            mostrarPopupLogin = true
                         }
                     )
                 },
@@ -3310,8 +3527,6 @@ fun VistaLogin(
                 errorCorreo = null
                 errorPassword = null
                 errorConfirmar = null
-                errorGeneral = ""
-                avisoExito = ""
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -3321,42 +3536,6 @@ fun VistaLogin(
                 fontWeight = FontWeight.SemiBold,
                 color = TechCyanAccent
             )
-        }
-
-        if (avisoExito.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF064E3B).copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, TechSuccessGreen)
-            ) {
-                Text(
-                    text = avisoExito,
-                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp),
-                    color = TechSuccessGreen,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-
-        if (errorGeneral.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF450A0A).copy(alpha = 0.7f),
-                border = BorderStroke(1.dp, TechErrorRed)
-            ) {
-                Text(
-                    text = errorGeneral,
-                    style = ParrafoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp),
-                    color = TechErrorRed,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
         }
     }
 }
@@ -3410,7 +3589,7 @@ fun VistaEditarPerfil(
     var tituloPopupPerfil by remember { mutableStateOf("") }
     var mensajePopupPerfil by remember { mutableStateOf("") }
     var detallePopupPerfil by remember { mutableStateOf("") }
-    var esExitoPopupPerfil by remember { mutableStateOf(true) }
+    var tipoPopupPerfil by remember { mutableStateOf(TechCorpPopupTipo.EXITO) }
     var mostrarPopupPerfil by remember { mutableStateOf(false) }
 
     var mostrarModalPassword by remember { mutableStateOf(false) }
@@ -3438,15 +3617,15 @@ fun VistaEditarPerfil(
                     fotoBase64 = base64,
                     onEstadoCarga = { cargando -> guardandoUsuario = cargando },
                     onResultado = { ok, msg ->
-                        esExitoPopupPerfil = ok
-                        tituloPopupPerfil = if (ok) "Foto de Perfil Actualizada" else "No se Actualizó la Foto"
+                        tipoPopupPerfil = if (ok) TechCorpPopupTipo.EXITO else TechCorpPopupTipo.ERROR
+                        tituloPopupPerfil = if (ok) "¡Nueva foto guardada!" else "No pudimos cambiar tu foto"
                         mensajePopupPerfil = if (ok) {
-                            "Tu foto de perfil ha sido actualizada correctamente."
+                            "¡Genial! Tu foto de perfil ya está actualizada."
                         } else {
                             msg
                         }
                         detallePopupPerfil = if (ok) {
-                            "Puedes cambiar tu foto de perfil cuantas veces desees sin límite de tiempo."
+                            "Puedes cambiarla las veces que quieras."
                         } else {
                             ""
                         }
@@ -3454,9 +3633,9 @@ fun VistaEditarPerfil(
                     }
                 )
             } else {
-                esExitoPopupPerfil = false
-                tituloPopupPerfil = "Error de Imagen"
-                mensajePopupPerfil = "No se pudo procesar la imagen seleccionada."
+                tipoPopupPerfil = TechCorpPopupTipo.ERROR
+                tituloPopupPerfil = "No pudimos cargar esa foto"
+                mensajePopupPerfil = "Hubo un problema al procesar la imagen que elegiste."
                 detallePopupPerfil = "Intenta con otra fotografía válida desde tu galería."
                 mostrarPopupPerfil = true
             }
@@ -3464,123 +3643,12 @@ fun VistaEditarPerfil(
     }
 
     if (mostrarPopupPerfil) {
-        val colorAcento = if (esExitoPopupPerfil) TechCyanAccent else TechAmberWarn
-        val gradienteCabecera = if (esExitoPopupPerfil) {
-            Brush.horizontalGradient(listOf(Color(0xFF2E1065), TechPurplePrimary, Color(0xFF0369A1)))
-        } else {
-            Brush.horizontalGradient(listOf(Color(0xFF2E1065), Color(0xFF4C1D95), Color(0xFF78350F)))
-        }
-
-        AlertDialog(
-            onDismissRequest = { mostrarPopupPerfil = false },
-            containerColor = TechSurfaceDark,
-            titleContentColor = Color.White,
-            textContentColor = TechTextLight,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(BorderStroke(1.5.dp, colorAcento), RoundedCornerShape(16.dp)),
-            title = null,
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(gradienteCabecera)
-                            .border(BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (esExitoPopupPerfil) Icons.Outlined.CheckCircle else Icons.Outlined.Info,
-                                contentDescription = null,
-                                tint = colorAcento,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = tituloPopupPerfil,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = "✕",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(TechCardDark.copy(alpha = 0.45f))
-                                .clickable { mostrarPopupPerfil = false }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = TechCardDark,
-                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = mensajePopupPerfil,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (esExitoPopupPerfil) TechSuccessGreen else TechAmberWarn
-                            )
-                            if (detallePopupPerfil.isNotBlank()) {
-                                HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
-                                Text(
-                                    text = detallePopupPerfil,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    color = Color(0xFFE0F2FE)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Button(
-                            onClick = { mostrarPopupPerfil = false },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
-                            border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = "Aceptar",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {}
+        TechCorpPopupCard(
+            titulo = tituloPopupPerfil,
+            mensaje = mensajePopupPerfil,
+            detalle = detallePopupPerfil,
+            tipo = tipoPopupPerfil,
+            onDismiss = { mostrarPopupPerfil = false }
         )
     }
 
@@ -3747,14 +3815,14 @@ fun VistaEditarPerfil(
                                     passNueva = ""
                                     passConfirmar = ""
                                     mostrarModalPassword = false
-                                    esExitoPopupPerfil = true
-                                    tituloPopupPerfil = "Contraseña Actualizada"
-                                    mensajePopupPerfil = msg
-                                    detallePopupPerfil = "Tu contraseña de acceso ha sido actualizada correctamente."
+                                    tipoPopupPerfil = TechCorpPopupTipo.EXITO
+                                    tituloPopupPerfil = "¡Contraseña actualizada!"
+                                    mensajePopupPerfil = "Tu nueva contraseña ya está activa."
+                                    detallePopupPerfil = "Úsala la próxima vez que inicies sesión en TechCorpApp."
                                     mostrarPopupPerfil = true
                                 } else {
-                                    esExitoPopupPerfil = false
-                                    tituloPopupPerfil = "No se Actualizó la Clave"
+                                    tipoPopupPerfil = TechCorpPopupTipo.ERROR
+                                    tituloPopupPerfil = "No pudimos cambiar tu clave"
                                     mensajePopupPerfil = msg
                                     detallePopupPerfil = ""
                                     mostrarPopupPerfil = true
@@ -3855,10 +3923,10 @@ fun VistaEditarPerfil(
                     }
                     limpio == usuarioActualRegistrado -> {
                         errorUsuario = "Ingresa un nombre de usuario diferente al actual (@$usuarioActualRegistrado)."
-                        esExitoPopupPerfil = false
-                        tituloPopupPerfil = "Nombre de Usuario Sin Cambios"
-                        mensajePopupPerfil = "El nombre de usuario ingresado es igual al actual (@$usuarioActualRegistrado)."
-                        detallePopupPerfil = "Escribe un nombre de usuario distinto (sin espacios y mín. 3 caracteres) para actualizarlo."
+                        tipoPopupPerfil = TechCorpPopupTipo.ADVERTENCIA
+                        tituloPopupPerfil = "Es el mismo usuario"
+                        mensajePopupPerfil = "Ya estás usando @$usuarioActualRegistrado actualmente."
+                        detallePopupPerfil = "Escribe un alias distinto (sin espacios y de al menos 3 letras) para actualizarlo."
                         mostrarPopupPerfil = true
                         return@Button
                     }
@@ -3869,10 +3937,10 @@ fun VistaEditarPerfil(
                 if (cambiosVigentes.size >= MAX_CAMBIOS_USUARIO_FACEBOOK) {
                     val proximoDisponibleMs = cambiosVigentes.first() + VENTANA_CAMBIO_USUARIO_MS
                     val esperaFormateada = formatearEsperaRestante(proximoDisponibleMs, ahoraMs)
-                    esExitoPopupPerfil = false
-                    tituloPopupPerfil = "Límite de Cambios Alcanzado"
-                    mensajePopupPerfil = "No se permite actualizar el nombre de usuario en este momento."
-                    detallePopupPerfil = "Estilo Facebook: solo se permiten máximo $MAX_CAMBIOS_USUARIO_FACEBOOK actualizaciones de nombre de usuario cada 60 días. Vuelve a intentarlo en $esperaFormateada."
+                    tipoPopupPerfil = TechCorpPopupTipo.ADVERTENCIA
+                    tituloPopupPerfil = "Límite de cambios alcanzado"
+                    mensajePopupPerfil = "Por ahora no puedes volver a cambiar tu nombre de usuario."
+                    detallePopupPerfil = "Permitimos hasta $MAX_CAMBIOS_USUARIO_FACEBOOK cambios cada 60 días. Podrás hacerlo de nuevo en $esperaFormateada."
                     mostrarPopupPerfil = true
                     return@Button
                 }
@@ -3886,20 +3954,20 @@ fun VistaEditarPerfil(
                             val actualizados = (cambiosVigentes + ahoraMs).takeLast(MAX_CAMBIOS_USUARIO_FACEBOOK)
                             guardarTimestampsCambios(actualizados)
                             val restantes = (MAX_CAMBIOS_USUARIO_FACEBOOK - actualizados.size).coerceAtLeast(0)
-                            esExitoPopupPerfil = true
-                            tituloPopupPerfil = "Nombre de Usuario Actualizado"
-                            mensajePopupPerfil = "Tu nombre de usuario ha sido actualizado a @$limpio."
+                            tipoPopupPerfil = TechCorpPopupTipo.EXITO
+                            tituloPopupPerfil = "¡Usuario actualizado!"
+                            mensajePopupPerfil = "Ahora aparecerás como @$limpio."
                             detallePopupPerfil = if (restantes > 0) {
-                                "Aviso: máximo $MAX_CAMBIOS_USUARIO_FACEBOOK cambios cada 60 días. Te queda $restantes cambio disponible en este periodo."
+                                "Recuerda que puedes hacer $restantes cambio más en los próximos 60 días."
                             } else {
-                                "Aviso: alcanzaste el máximo de $MAX_CAMBIOS_USUARIO_FACEBOOK cambios cada 60 días. Deberás esperar 60 días para volver a modificarlo."
+                                "Usaste tus $MAX_CAMBIOS_USUARIO_FACEBOOK cambios permitidos cada 60 días; podrás volver a editarlo pasado ese tiempo."
                             }
                             mostrarPopupPerfil = true
                         } else {
-                            esExitoPopupPerfil = false
-                            tituloPopupPerfil = "No se Actualizó el Usuario"
+                            tipoPopupPerfil = TechCorpPopupTipo.ERROR
+                            tituloPopupPerfil = "No pudimos actualizar tu usuario"
                             mensajePopupPerfil = msg
-                            detallePopupPerfil = "Verifica tu conexión e inténtalo nuevamente."
+                            detallePopupPerfil = "Revisa tu conexión e inténtalo otra vez."
                             mostrarPopupPerfil = true
                         }
                     }

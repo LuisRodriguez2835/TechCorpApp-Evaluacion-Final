@@ -25,13 +25,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.techcorpapp.data.EstadoConsultaSunat
@@ -119,7 +117,7 @@ fun VistaCotizador(
     var guardando by remember { mutableStateOf(false) }
 
     var mostrarPopupCotizacion by remember { mutableStateOf(false) }
-    var esExitoPopupCotizacion by remember { mutableStateOf(true) }
+    var tipoPopupCotizacion by remember { mutableStateOf(TechCorpPopupTipo.EXITO) }
     var tituloPopupCotizacion by remember { mutableStateOf("") }
     var mensajePopupCotizacion by remember { mutableStateOf("") }
     var detallePopupCotizacion by remember { mutableStateOf("") }
@@ -151,123 +149,12 @@ fun VistaCotizador(
     }
 
     if (mostrarPopupCotizacion) {
-        val colorAcento = if (esExitoPopupCotizacion) TechCyanAccent else TechAmberWarn
-        val gradienteCabecera = if (esExitoPopupCotizacion) {
-            Brush.horizontalGradient(listOf(Color(0xFF2E1065), TechPurplePrimary, Color(0xFF0369A1)))
-        } else {
-            Brush.horizontalGradient(listOf(Color(0xFF2E1065), Color(0xFF4C1D95), Color(0xFF78350F)))
-        }
-
-        AlertDialog(
-            onDismissRequest = { mostrarPopupCotizacion = false },
-            containerColor = TechSurfaceDark,
-            titleContentColor = Color.White,
-            textContentColor = TechTextLight,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(BorderStroke(1.5.dp, colorAcento), RoundedCornerShape(16.dp)),
-            title = null,
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(gradienteCabecera)
-                            .border(BorderStroke(1.dp, colorAcento.copy(alpha = 0.7f)), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (esExitoPopupCotizacion) Icons.Outlined.CheckCircle else Icons.Outlined.Info,
-                                contentDescription = null,
-                                tint = colorAcento,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = tituloPopupCotizacion,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = "✕",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(TechCardDark.copy(alpha = 0.45f))
-                                .clickable { mostrarPopupCotizacion = false }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = TechCardDark,
-                        border = BorderStroke(1.dp, TechPurpleGlow.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = mensajePopupCotizacion,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (esExitoPopupCotizacion) TechSuccessGreen else TechAmberWarn
-                            )
-                            if (detallePopupCotizacion.isNotBlank()) {
-                                HorizontalDivider(color = TechPurpleGlow.copy(alpha = 0.25f))
-                                Text(
-                                    text = detallePopupCotizacion,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    color = Color(0xFFE0F2FE)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Button(
-                            onClick = { mostrarPopupCotizacion = false },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = TechPurplePrimary),
-                            border = BorderStroke(1.dp, TechCyanAccent.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 30.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = "Aceptar",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {}
+        TechCorpPopupCard(
+            titulo = tituloPopupCotizacion,
+            mensaje = mensajePopupCotizacion,
+            detalle = detallePopupCotizacion,
+            tipo = tipoPopupCotizacion,
+            onDismiss = { mostrarPopupCotizacion = false }
         )
     }
 
@@ -697,15 +584,15 @@ fun VistaCotizador(
                     onEstadoCarga = { guardando = it },
                     onResultado = { ok, msg, _ ->
                         if (ok) {
-                            esExitoPopupCotizacion = true
-                            tituloPopupCotizacion = "Cotización Generada"
-                            mensajePopupCotizacion = "Tu cotización ha sido generada y guardada correctamente."
-                            detallePopupCotizacion = "$solActual ($alcActual) • S/. ${"%.2f".format(totalPen)} • $semanas semanas"
+                            tipoPopupCotizacion = TechCorpPopupTipo.EXITO
+                            tituloPopupCotizacion = "¡Cotización lista!"
+                            mensajePopupCotizacion = "Guardamos tu presupuesto correctamente."
+                            detallePopupCotizacion = "$solActual ($alcActual) • S/. ${"%.2f".format(totalPen)} • Entrega estimada en $semanas semanas."
                         } else {
-                            esExitoPopupCotizacion = false
-                            tituloPopupCotizacion = "No se Generó la Cotización"
+                            tipoPopupCotizacion = TechCorpPopupTipo.ERROR
+                            tituloPopupCotizacion = "No pudimos guardar la cotización"
                             mensajePopupCotizacion = msg
-                            detallePopupCotizacion = "Verifica los datos ingresados e inténtalo nuevamente."
+                            detallePopupCotizacion = "Revisa tus datos de contacto e inténtalo nuevamente."
                         }
                         mostrarPopupCotizacion = true
                     }
@@ -982,8 +869,12 @@ fun VistaSoporte(
     var errAsunto by remember { mutableStateOf<String?>(null) }
     var errDesc by remember { mutableStateOf<String?>(null) }
     var enviando by remember { mutableStateOf(false) }
-    var aviso by remember { mutableStateOf("") }
-    var avisoOk by remember { mutableStateOf(false) }
+
+    var mostrarPopupSoporte by remember { mutableStateOf(false) }
+    var tituloPopupSoporte by remember { mutableStateOf("") }
+    var mensajePopupSoporte by remember { mutableStateOf("") }
+    var detallePopupSoporte by remember { mutableStateOf("") }
+    var tipoPopupSoporte by remember { mutableStateOf(TechCorpPopupTipo.EXITO) }
 
     var ahoraMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var estadosLocales by remember { mutableStateOf(mapOf<String, String>()) }
@@ -1004,6 +895,16 @@ fun VistaSoporte(
                 if (t.id !in this) put(t.id, ahora)
             }
         }
+    }
+
+    if (mostrarPopupSoporte) {
+        TechCorpPopupCard(
+            titulo = tituloPopupSoporte,
+            mensaje = mensajePopupSoporte,
+            detalle = detallePopupSoporte,
+            tipo = tipoPopupSoporte,
+            onDismiss = { mostrarPopupSoporte = false }
+        )
     }
 
     ContenedorSeccionEstilizado(
@@ -1065,22 +966,32 @@ fun VistaSoporte(
 
         Button(
             onClick = {
-                aviso = ""
+                val catActual = catSel
                 val prioActual = prioSel
                 vm.crearTicketSoporte(
                     asunto = asunto,
-                    categoria = catSel,
+                    categoria = catActual,
                     prioridad = prioActual,
                     descripcion = descripcion,
                     onErrorCampos = { eA, eD -> errAsunto = eA; errDesc = eD },
                     onEstadoCarga = { enviando = it },
                     onResultado = { ok, msg ->
-                        avisoOk = ok; aviso = msg
                         if (ok) {
                             asunto = ""
                             descripcion = ""
                             ahoraMs = System.currentTimeMillis()
                         }
+                        tipoPopupSoporte = if (ok) TechCorpPopupTipo.EXITO else TechCorpPopupTipo.ERROR
+                        tituloPopupSoporte = if (ok) "¡Ticket creado!" else "No pudimos registrar tu ticket"
+                        mensajePopupSoporte = if (ok) {
+                            "Ya registramos tu reporte y nuestro equipo lo atenderá pronto."
+                        } else {
+                            msg
+                        }
+                        detallePopupSoporte = if (ok) {
+                            "Área: $catActual • Prioridad: $prioActual. Puedes ver el avance aquí abajo en Mis Tickets."
+                        } else ""
+                        mostrarPopupSoporte = true
                     }
                 )
             },
@@ -1091,11 +1002,6 @@ fun VistaSoporte(
         ) {
             if (enviando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
             else Text("Registrar Ticket", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        }
-
-        if (aviso.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text(aviso, fontSize = 14.sp, color = if (avisoOk) TechSuccessGreen else TechErrorRed)
         }
 
         if (historialTickets.isNotEmpty()) {

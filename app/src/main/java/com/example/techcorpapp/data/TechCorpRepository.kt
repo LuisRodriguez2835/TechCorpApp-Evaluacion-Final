@@ -318,35 +318,42 @@ class TechCorpRepository(
     }
 
     private fun formatearErrorFirebase(exception: Exception?, codigoFallback: Int, contexto: String): String {
+        if (esErrorDeRed(exception)) {
+            return "No hay conexión a internet en este momento. Verifica tu señal e inténtalo nuevamente."
+        }
         if (exception is FirebaseFirestoreException) {
             return when (exception.code) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                    ApiErrorMapper.mensajePorCodigoHttp(403, "Permisos insuficientes en Firestore ($contexto)")
+                    "No cuentas con permisos suficientes para realizar esta acción."
                 FirebaseFirestoreException.Code.UNAUTHENTICATED ->
-                    ApiErrorMapper.mensajePorCodigoHttp(401, "Sesión requerida ($contexto)")
+                    "Tu sesión ha expirado. Inicia sesión nuevamente para continuar."
                 FirebaseFirestoreException.Code.NOT_FOUND ->
-                    ApiErrorMapper.mensajePorCodigoHttp(404, "Registro no encontrado ($contexto)")
+                    "No encontramos el registro solicitado."
                 FirebaseFirestoreException.Code.UNAVAILABLE ->
-                    ApiErrorMapper.mensajePorCodigoHttp(503, "Servicio no disponible ($contexto)")
-                else -> exception.localizedMessage ?: ApiErrorMapper.mensajePorCodigoHttp(codigoFallback, contexto)
+                    "El servicio en la nube no está disponible temporalmente. Inténtalo en unos instantes."
+                else -> "Ocurrió un inconveniente al procesar la operación ($contexto). Inténtalo nuevamente."
             }
         }
         if (exception is FirebaseAuthException) {
             return when (exception.errorCode) {
                 "ERROR_INVALID_EMAIL" ->
-                    ApiErrorMapper.mensajePorCodigoHttp(400, "Formato de correo inválido")
+                    "El formato del correo electrónico no es válido. Revísalo e inténtalo de nuevo."
                 "ERROR_USER_NOT_FOUND" ->
-                    ApiErrorMapper.mensajePorCodigoHttp(404, "Correo no registrado en el sistema")
+                    "No encontramos ninguna cuenta registrada con este correo electrónico."
                 "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" ->
-                    ApiErrorMapper.mensajePorCodigoHttp(401, "Credenciales incorrectas")
+                    "El correo o la contraseña ingresados no coinciden. Verifica tus datos."
                 "ERROR_EMAIL_ALREADY_IN_USE" ->
-                    ApiErrorMapper.mensajePorCodigoHttp(409, "El correo ya se encuentra registrado")
+                    "Este correo electrónico ya está registrado. Inicia sesión o recupera tu contraseña."
+                "ERROR_WEAK_PASSWORD" ->
+                    "La contraseña no cumple con los requisitos mínimos de seguridad."
                 "ERROR_TOO_MANY_REQUESTS" ->
-                    ApiErrorMapper.mensajePorCodigoHttp(429, "Demasiados intentos; espera unos minutos")
-                else -> exception.localizedMessage ?: ApiErrorMapper.mensajePorCodigoHttp(codigoFallback, contexto)
+                    "Por seguridad, hemos pausado temporalmente los intentos. Espera unos minutos e inténtalo de nuevo."
+                "ERROR_USER_DISABLED" ->
+                    "Esta cuenta se encuentra deshabilitada. Comunícate con soporte para recibir ayuda."
+                else -> "No pudimos validar tus credenciales en este momento. Verifica tus datos e inténtalo otra vez."
             }
         }
-        return exception?.localizedMessage ?: ApiErrorMapper.mensajePorCodigoHttp(codigoFallback, contexto)
+        return "No se pudo completar la operación ($contexto). Inténtalo nuevamente."
     }
 
     fun enviarCorreoRecuperacion(
@@ -355,7 +362,7 @@ class TechCorpRepository(
         onError: (String) -> Unit
     ) {
         if (!hayConexionInternet()) {
-            onError("No es posible enviar el enlace de restablecimiento sin conexión a Internet.")
+            onError("Sin conexión a internet: conéctate a una red para enviar el enlace de restablecimiento.")
             return
         }
 
@@ -476,7 +483,7 @@ class TechCorpRepository(
                     )
                 )
             } else {
-                onError("Sin conexión a internet: solo puedes iniciar sesión con cuentas ya registradas en este dispositivo.")
+                onError("Sin conexión a internet: solo puedes ingresar con cuentas que ya iniciaron sesión en este dispositivo.")
             }
             return
         }
@@ -533,7 +540,7 @@ class TechCorpRepository(
         onError: (String) -> Unit
     ) {
         if (!hayConexionInternet()) {
-            onError("Sin conexión a internet: no es posible registrar una cuenta nueva. Conéctate a internet para crear un usuario.")
+            onError("Sin conexión a internet: conéctate a una red para crear tu cuenta.")
             return
         }
 
@@ -588,7 +595,7 @@ class TechCorpRepository(
             }
             .addOnFailureListener { e ->
                 if (esErrorDeRed(e)) {
-                    onError("Sin conexión a internet: no es posible registrar una cuenta nueva.")
+                    onError("Sin conexión a internet: conéctate a una red para crear tu cuenta.")
                 } else {
                     onError(formatearErrorFirebase(e, 409, "Registro de usuario"))
                 }
@@ -605,7 +612,7 @@ class TechCorpRepository(
     ) {
         val uidEfectivo = uid.ifBlank { obtenerUidActivo() }
         if (uidEfectivo.isBlank()) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Sesión no activa"))
+            onError("Tu sesión no está activa. Inicia sesión nuevamente para continuar.")
             return
         }
         val actualLocal = localDb?.obtenerUsuarioOfflinePorUid(uidEfectivo)
@@ -668,7 +675,7 @@ class TechCorpRepository(
         val user = auth.currentUser
         val email = user?.email ?: obtenerCorreoActivo()
         if (email.isNullOrBlank()) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Usuario no autenticado"))
+            onError("No pudimos verificar tu sesión. Inicia sesión nuevamente.")
             return
         }
 
@@ -686,7 +693,7 @@ class TechCorpRepository(
                 )
                 onExito()
             } else {
-                onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Contraseña actual incorrecta"))
+                onError("La contraseña actual ingresada no es correcta.")
             }
             return
         }
@@ -714,8 +721,8 @@ class TechCorpRepository(
                         onError(formatearErrorFirebase(e, 400, "Actualizar contraseña"))
                     }
             }
-            .addOnFailureListener { e ->
-                onError(formatearErrorFirebase(e, 401, "Reautenticación de contraseña actual"))
+            .addOnFailureListener {
+                onError("La contraseña actual ingresada no es correcta. Revísala e inténtalo de nuevo.")
             }
     }
 
@@ -726,7 +733,7 @@ class TechCorpRepository(
     ) {
         val passLimpia = passwordActual.trim()
         if (passLimpia.isEmpty()) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Ingresa tu contraseña actual para confirmar"))
+            onError("Ingresa tu contraseña actual para confirmar la eliminación.")
             return
         }
 
@@ -760,14 +767,14 @@ class TechCorpRepository(
                 }
                 limpiarLocalYFinalizar()
             } else {
-                onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Contraseña actual incorrecta"))
+                onError("La contraseña actual ingresada no es correcta.")
             }
             return
         }
 
         val correoAuth = user.email
         if (correoAuth.isNullOrBlank()) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(400, "No se pudo verificar el correo de la cuenta"))
+            onError("No pudimos verificar el correo de tu cuenta. Inicia sesión nuevamente.")
             return
         }
 
@@ -779,7 +786,7 @@ class TechCorpRepository(
                     user.delete()
                         .addOnSuccessListener { limpiarLocalYFinalizar() }
                         .addOnFailureListener { e ->
-                            onError(formatearErrorFirebase(e, 400, "Eliminar cuenta en autenticación"))
+                            onError(formatearErrorFirebase(e, 400, "Eliminar cuenta"))
                         }
                 }
                 db.collection("usuarios").document(uid).delete()
@@ -791,10 +798,10 @@ class TechCorpRepository(
                     if (local != null && local.passwordHash == hashPassword(passLimpia)) {
                         limpiarLocalYFinalizar()
                     } else {
-                        onError("Sin conexión: verifica tu contraseña actual guardada en este equipo.")
+                        onError("Sin conexión a internet: verifica tu contraseña guardada en este dispositivo.")
                     }
                 } else {
-                    onError(formatearErrorFirebase(e, 401, "Verificación de contraseña para eliminar cuenta"))
+                    onError("La contraseña actual ingresada no es correcta. Revísala para confirmar.")
                 }
             }
     }
@@ -931,7 +938,7 @@ class TechCorpRepository(
         onError: (String) -> Unit
     ) {
         if (!hayConexionInternet()) {
-            onError("Sin conexión a internet: no es posible registrar un nuevo comentario. Solo puedes consultar los ya registrados.")
+            onError("Sin conexión a internet: conéctate a una red para enviar un nuevo comentario.")
             return
         }
 
@@ -976,7 +983,7 @@ class TechCorpRepository(
             }
             .addOnFailureListener { e ->
                 if (esErrorDeRed(e)) {
-                    onError("Sin conexión a internet: no es posible registrar un nuevo comentario.")
+                    onError("Sin conexión a internet: no fue posible enviar tu comentario.")
                 } else {
                     onError(formatearErrorFirebase(e, 503, "Guardar contacto"))
                 }
@@ -993,7 +1000,7 @@ class TechCorpRepository(
     ) {
         val uidActual = obtenerUidActivo()
         if (uidActual.isBlank() || uidActual != uidAutor) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(403, "Solo puedes editar tus propios comentarios"))
+            onError("Solo puedes editar tus propios comentarios.")
             return
         }
 
@@ -1045,7 +1052,7 @@ class TechCorpRepository(
     ) {
         val uidActual = obtenerUidActivo()
         if (uidActual.isBlank() || uidActual != uidAutor) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(403, "Solo puedes eliminar tus propios comentarios"))
+            onError("Solo puedes eliminar tus propios comentarios.")
             return
         }
 
@@ -1158,7 +1165,7 @@ class TechCorpRepository(
         onError: (String) -> Unit = {}
     ) {
         if (!hayConexionInternet()) {
-            onError("Sin conexión a internet: no es posible registrar un nuevo salario.")
+            onError("Sin conexión a internet: conéctate a una red para registrar una nueva boleta.")
             return
         }
 
@@ -1377,7 +1384,7 @@ class TechCorpRepository(
         onError: (String) -> Unit = {}
     ) {
         if (!hayConexionInternet()) {
-            onError("Sin conexión a internet: no es posible registrar una nueva compra o cotización.")
+            onError("Sin conexión a internet: conéctate a una red para guardar una nueva cotización.")
             return
         }
 
@@ -1471,13 +1478,13 @@ class TechCorpRepository(
         onError: (String) -> Unit = {}
     ) {
         if (!hayConexionInternet()) {
-            onError("Sin conexión a internet: no es posible registrar un nuevo ticket.")
+            onError("Sin conexión a internet: conéctate a una red para registrar un nuevo ticket.")
             return
         }
 
         val uidActual = obtenerUidActivo()
         if (uidActual.isBlank()) {
-            onError(ApiErrorMapper.mensajePorCodigoHttp(401, "Inicia sesión para crear un ticket"))
+            onError("Inicia sesión para poder registrar un ticket de soporte.")
             return
         }
         val idUnico = UUID.randomUUID().toString()
